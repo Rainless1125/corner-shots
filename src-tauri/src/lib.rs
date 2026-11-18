@@ -1,4 +1,5 @@
 mod geometry;
+mod actions;
 mod hot_corner;
 mod library;
 mod paths;
@@ -35,7 +36,10 @@ pub fn run() {
             popup::hide_popup,
             library::list_screenshots,
             library::get_library_settings,
-            library::set_library_settings
+            library::set_library_settings,
+            actions::copy_image,
+            actions::copy_path,
+            actions::start_drag
         ])
         .setup(move |app| {
             popup::setup_window(app.handle());

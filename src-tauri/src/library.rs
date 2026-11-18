@@ -173,6 +173,17 @@ impl Library {
         });
     }
 
+    /// 以 id 取得原圖路徑。只認目前清單內的 id,前端無法指定任意路徑。
+    pub fn path_for(&self, id: &str) -> Result<PathBuf, String> {
+        self.index.lock().unwrap().get(id).cloned().ok_or_else(|| "找不到該截圖(清單已更新)".to_string())
+    }
+
+    /// 確保縮圖快取檔存在並回傳其路徑(拖曳預覽圖用)。
+    pub fn thumb_file(&self, id: &str) -> Result<PathBuf, String> {
+        self.thumbnail(id)?;
+        Ok(self.thumbs_dir.join(format!("{id}.jpg")))
+    }
+
     /// 取得縮圖 JPEG 位元組;快取不存在就產生。
     fn thumbnail(&self, id: &str) -> Result<Vec<u8>, String> {
         let src = self.index.lock().unwrap().get(id).cloned().ok_or("unknown id")?;

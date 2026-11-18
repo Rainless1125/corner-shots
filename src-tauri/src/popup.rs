@@ -121,6 +121,12 @@ pub fn hide(app: &AppHandle, popup: &SharedPopup) {
     });
 }
 
+impl PopupState {
+    pub fn set_hold(&self, hold: bool) {
+        self.hold.store(hold, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 pub fn set_popup_hold(state: tauri::State<'_, SharedPopup>, hold: bool) {
     state.hold.store(hold, Ordering::SeqCst);
