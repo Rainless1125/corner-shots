@@ -34,6 +34,8 @@ pub fn run() {
             hot_corner::set_hot_corner_config,
             popup::set_popup_hold,
             popup::hide_popup,
+            popup::set_vibrancy,
+            popup::set_popup_focusable,
             library::list_screenshots,
             library::get_library_settings,
             library::set_library_settings,

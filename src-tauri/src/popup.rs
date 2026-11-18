@@ -37,6 +37,7 @@ pub fn setup_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         if let Ok(hwnd) = w.hwnd() {
             platform::make_no_activate(hwnd.0 as _);
+            platform::round_corners(hwnd.0 as _);
         }
     }
     #[cfg(not(windows))]
@@ -69,6 +70,7 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         let _ = win2.set_position(pos);
         #[cfg(windows)]
         if let Ok(hwnd) = win2.hwnd() {
+            platform::set_no_activate(hwnd.0 as _, true);
             platform::show_no_activate(hwnd.0 as _);
         }
         #[cfg(not(windows))]
@@ -135,4 +137,40 @@ pub fn set_popup_hold(state: tauri::State<'_, SharedPopup>, hold: bool) {
 #[tauri::command]
 pub fn hide_popup(app: AppHandle, state: tauri::State<'_, SharedPopup>) {
     hide(&app, state.inner());
+}
+
+/// 毛玻璃(Acrylic)。`dark` 決定染色;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
+#[tauri::command]
+pub fn set_vibrancy(app: AppHandle, dark: bool) -> bool {
+    #[cfg(windows)]
+    {
+        let Some(win) = app.get_webview_window("main") else { return false };
+        let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
+        let _ = window_vibrancy::clear_acrylic(&win);
+        // Acrylic 需要 Win10 1803+;更舊的系統退回一般模糊
+        return window_vibrancy::apply_acrylic(&win, Some(tint)).is_ok()
+            || window_vibrancy::apply_blur(&win, Some(tint)).is_ok();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, dark);
+        false
+    }
+}
+
+/// 搜尋框需要鍵盤時,暫時讓視窗可取得焦點;結束後恢復不搶焦點。
+/// 這是使用者主動點擊搜尋框才會發生,一般的點選縮圖不會取得焦點。
+#[tauri::command]
+pub fn set_popup_focusable(app: AppHandle, focusable: bool) {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(hwnd) = win.hwnd() {
+            platform::set_no_activate(hwnd.0 as _, !focusable);
+        }
+        if focusable {
+            let _ = win.set_focus();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, focusable);
 }

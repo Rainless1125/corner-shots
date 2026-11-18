@@ -15,6 +15,7 @@ use crate::scan::{is_image, pick_recent, thumb_id};
 
 pub const EVENT_CHANGED: &str = "screenshots-changed";
 const THUMB_EDGE: u32 = 300;
+const PREVIEW_EDGE: u32 = 900;
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,8 +166,9 @@ impl Library {
             let Ok(rd) = fs::read_dir(&dir) else { return };
             for e in rd.flatten() {
                 let p = e.path();
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                if !keep.contains(stem) {
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let id = name.split('.').next().unwrap_or("");
+                if !keep.contains(id) {
                     let _ = fs::remove_file(&p);
                 }
             }
@@ -180,14 +182,19 @@ impl Library {
 
     /// 確保縮圖快取檔存在並回傳其路徑(拖曳預覽圖用)。
     pub fn thumb_file(&self, id: &str) -> Result<PathBuf, String> {
-        self.thumbnail(id)?;
+        self.thumbnail(id, false)?;
         Ok(self.thumbs_dir.join(format!("{id}.jpg")))
     }
 
-    /// 取得縮圖 JPEG 位元組;快取不存在就產生。
-    fn thumbnail(&self, id: &str) -> Result<Vec<u8>, String> {
+    /// 取得縮圖 JPEG 位元組;快取不存在就產生。`large` 為 hover 預覽用的大尺寸版本。
+    fn thumbnail(&self, id: &str, large: bool) -> Result<Vec<u8>, String> {
         let src = self.index.lock().unwrap().get(id).cloned().ok_or("unknown id")?;
-        let cache = self.thumbs_dir.join(format!("{id}.jpg"));
+        let (edge, name) = if large {
+            (PREVIEW_EDGE, format!("{id}.l.jpg"))
+        } else {
+            (THUMB_EDGE, format!("{id}.jpg"))
+        };
+        let cache = self.thumbs_dir.join(&name);
         if let Ok(bytes) = fs::read(&cache) {
             return Ok(bytes);
         }
@@ -196,8 +203,8 @@ impl Library {
         if let Ok(bytes) = fs::read(&cache) {
             return Ok(bytes);
         }
-        let bytes = make_thumbnail(&src)?;
-        let tmp = self.thumbs_dir.join(format!("{id}.tmp"));
+        let bytes = make_thumbnail(&src, edge)?;
+        let tmp = self.thumbs_dir.join(format!("{name}.tmp"));
         if fs::write(&tmp, &bytes).is_ok() {
             let _ = fs::rename(&tmp, &cache);
         }
@@ -205,11 +212,11 @@ impl Library {
     }
 }
 
-fn make_thumbnail(src: &Path) -> Result<Vec<u8>, String> {
+fn make_thumbnail(src: &Path, edge: u32) -> Result<Vec<u8>, String> {
     use image::codecs::jpeg::JpegEncoder;
     let img = image::open(src).map_err(|e| e.to_string())?;
     // thumbnail() 保持比例縮到框內,不放大
-    let rgb = img.thumbnail(THUMB_EDGE, THUMB_EDGE).to_rgb8();
+    let rgb = img.thumbnail(edge, edge).to_rgb8();
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, 82)
         .encode_image(&rgb)
@@ -223,10 +230,15 @@ pub fn handle_thumb_request(
     request: tauri::http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
-    let id = request.uri().path().trim_matches('/').to_string();
+    // `<id>` 為縮圖,`<id>.l` 為 hover 預覽用的大圖
+    let raw = request.uri().path().trim_matches('/').to_string();
+    let (id, large) = match raw.strip_suffix(".l") {
+        Some(id) => (id.to_string(), true),
+        None => (raw, false),
+    };
     let lib = app.state::<SharedLibrary>().inner().clone();
     thread::spawn(move || {
-        let resp = match lib.thumbnail(&id) {
+        let resp = match lib.thumbnail(&id, large) {
             Ok(bytes) => Response::builder()
                 .header("Content-Type", "image/jpeg")
                 .header("Cache-Control", "no-store")

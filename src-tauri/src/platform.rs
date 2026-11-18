@@ -71,6 +71,33 @@ pub fn make_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// 開關 WS_EX_NOACTIVATE。搜尋框需要鍵盤輸入時暫時關閉,結束後再開啟。
+#[cfg(windows)]
+pub fn set_no_activate(hwnd: windows_sys::Win32::Foundation::HWND, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_NOACTIVATE as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { ex | flag } else { ex & !flag });
+    }
+}
+
+/// Win11:要求 DWM 以圓角繪製視窗(Win10 會忽略)。
+#[cfg(windows)]
+pub fn round_corners(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: i32 = 2;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &DWMWCP_ROUND as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
 /// 顯示並置頂,但不啟用(不搶走目前視窗的焦點)。
 #[cfg(windows)]
 pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
