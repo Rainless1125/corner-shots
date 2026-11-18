@@ -34,6 +34,58 @@ pub fn in_corner(x: i32, y: i32, monitor: Rect, corner: Corner, edge: i32) -> bo
     }
 }
 
+
+impl Rect {
+    pub fn width(&self) -> i32 { self.right - self.left }
+    pub fn height(&self) -> i32 { self.bottom - self.top }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
+    pub fn union(&self, o: Rect) -> Rect {
+        Rect {
+            left: self.left.min(o.left),
+            top: self.top.min(o.top),
+            right: self.right.max(o.right),
+            bottom: self.bottom.max(o.bottom),
+        }
+    }
+
+    pub fn inflate(&self, n: i32) -> Rect {
+        Rect { left: self.left - n, top: self.top - n, right: self.right + n, bottom: self.bottom + n }
+    }
+}
+
+/// 熱區本身的矩形(實體像素),用於「彈出後游標仍在熱區視為未離開」。
+pub fn corner_zone(monitor: Rect, corner: Corner, edge: i32) -> Rect {
+    let (l, r) = match corner {
+        Corner::TopLeft | Corner::BottomLeft => (monitor.left, monitor.left + edge),
+        _ => (monitor.right - edge, monitor.right),
+    };
+    let (t, b) = match corner {
+        Corner::TopLeft | Corner::TopRight => (monitor.top, monitor.top + edge),
+        _ => (monitor.bottom - edge, monitor.bottom),
+    };
+    Rect { left: l, top: t, right: r, bottom: b }
+}
+
+/// 在工作區的指定角落放置 w x h 的視窗(含邊距),回傳其矩形。
+/// 視窗過大時會縮小以容納於工作區。
+pub fn place_in_corner(work: Rect, corner: Corner, w: i32, h: i32, margin: i32) -> Rect {
+    let w = w.min(work.width() - 2 * margin).max(1);
+    let h = h.min(work.height() - 2 * margin).max(1);
+    let left = match corner {
+        Corner::TopLeft | Corner::BottomLeft => work.left + margin,
+        _ => work.right - margin - w,
+    };
+    let top = match corner {
+        Corner::TopLeft | Corner::TopRight => work.top + margin,
+        _ => work.bottom - margin - h,
+    };
+    Rect { left, top, right: left + w, bottom: top + h }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +112,31 @@ mod tests {
         assert!(in_corner(0, 0, M, Corner::TopLeft, 5));
         assert!(in_corner(1919, 0, M, Corner::TopRight, 5));
         assert!(in_corner(0, 1079, M, Corner::BottomLeft, 5));
+    }
+
+    #[test]
+    fn place_bottom_right_in_work_area() {
+        let work = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let r = place_in_corner(work, Corner::BottomRight, 420, 560, 12);
+        assert_eq!(r, Rect { left: 1488, top: 468, right: 1908, bottom: 1028 });
+    }
+
+    #[test]
+    fn place_shrinks_when_too_big() {
+        let work = Rect { left: 0, top: 0, right: 800, bottom: 400 };
+        let r = place_in_corner(work, Corner::BottomRight, 420, 560, 12);
+        assert_eq!(r.height(), 376);
+        assert!(r.top >= 12);
+    }
+
+    #[test]
+    fn leave_region_covers_path_from_corner() {
+        let monitor = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let work = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let win = place_in_corner(work, Corner::BottomRight, 420, 560, 12);
+        let region = win.union(corner_zone(monitor, Corner::BottomRight, 5));
+        assert!(region.contains(1919, 1079)); // 熱區
+        assert!(region.contains(1700, 1060)); // 工作列上、熱區與視窗之間
+        assert!(!region.contains(100, 100));
     }
 }

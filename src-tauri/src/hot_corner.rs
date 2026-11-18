@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::geometry::{in_corner, Corner, Rect};
 use crate::platform::cursor_info;
+use crate::popup::{self, SharedPopup};
 use crate::trigger::DwellTrigger;
 
 pub const EVENT_TRIGGERED: &str = "hot-corner-triggered";
@@ -33,6 +34,7 @@ pub type SharedConfig = Arc<Mutex<HotCornerConfig>>;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerPayload {
+    pub corner: Corner,
     pub monitor: Rect,
     pub work_area: Rect,
     pub scale: f64,
@@ -40,7 +42,7 @@ pub struct TriggerPayload {
 }
 
 /// 啟動背景輪詢執行緒。
-pub fn spawn(app: AppHandle, config: SharedConfig) {
+pub fn spawn(app: AppHandle, config: SharedConfig, popup: SharedPopup) {
     thread::Builder::new()
         .name("hot-corner".into())
         .spawn(move || {
@@ -59,15 +61,15 @@ pub fn spawn(app: AppHandle, config: SharedConfig) {
                 let inside = in_corner(info.x, info.y, info.monitor, cfg.corner, edge);
 
                 if trigger.update(inside, Instant::now()) {
-                    let _ = app.emit(
-                        EVENT_TRIGGERED,
-                        TriggerPayload {
+                    let payload = TriggerPayload {
+                        corner: cfg.corner,
                             monitor: info.monitor,
                             work_area: info.work_area,
                             scale: info.scale,
                             cursor: (info.x, info.y),
-                        },
-                    );
+                        };
+                    let _ = app.emit(EVENT_TRIGGERED, payload.clone());
+                    popup::show(&app, &popup, &payload);
                 }
             }
         })

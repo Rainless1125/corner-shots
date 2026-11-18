@@ -56,3 +56,58 @@ pub fn cursor_info() -> Option<CursorInfo> {
 pub fn cursor_info() -> Option<CursorInfo> {
     None
 }
+
+/// 讓視窗被點擊時不取得焦點,且不出現在 Alt+Tab(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)。
+#[cfg(windows)]
+pub fn make_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_EXSTYLE,
+            ex | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize,
+        );
+    }
+}
+
+/// 顯示並置頂,但不啟用(不搶走目前視窗的焦點)。
+#[cfg(windows)]
+pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+/// 前景是否有全螢幕程式(遊戲、簡報、全螢幕影片)。查詢失敗時視為否。
+#[cfg(windows)]
+pub fn fullscreen_app_active() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    unsafe {
+        let mut state = 0;
+        if SHQueryUserNotificationState(&mut state) != 0 {
+            return false;
+        }
+        state == QUNS_BUSY
+            || state == QUNS_RUNNING_D3D_FULL_SCREEN
+            || state == QUNS_PRESENTATION_MODE
+    }
+}
+
+#[cfg(not(windows))]
+pub fn fullscreen_app_active() -> bool {
+    false
+}
