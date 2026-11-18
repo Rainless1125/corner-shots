@@ -323,35 +323,3 @@ pub fn read_clipboard_text() -> ClipRead {
 pub fn read_clipboard_text() -> ClipRead {
     ClipRead::Skip
 }
-
-#[cfg(windows)]
-pub fn foreground_window() -> isize {
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
-}
-
-#[cfg(not(windows))]
-pub fn foreground_window() -> isize {
-    0
-}
-
-/// 對目前的前景視窗送出 Ctrl+V。
-#[cfg(windows)]
-pub fn send_ctrl_v() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
-    };
-    const VK_V: u16 = 0x56;
-    let key = |vk: u16, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 },
-        },
-    };
-    let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
-    unsafe {
-        SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn send_ctrl_v() {}

@@ -19,22 +19,26 @@ export const isLong = (text: string) => text.length > SHOW_CHARS || text.split("
 
 interface ItemProps { entry: ClipEntry; index: number; onHover: (e: ClipEntry | null) => void }
 
+type Feedback = "idle" | "copied" | "error";
+
 function ClipItem({ entry, index, onHover }: ItemProps) {
-  const [error, setError] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const cancelHover = () => { clearTimeout(timer.current); onHover(null); };
 
-  // 點擊:放回剪貼簿、收起視窗,並自動貼到原本的視窗
-  const paste = async () => {
+  // 點擊:放回剪貼簿,顯示回饋後收起視窗(與點選截圖的行為一致),由使用者自行 Ctrl+V 貼上
+  const copy = async () => {
     cancelHover();
     try {
-      await invoke("paste_clip", { id: entry.id });
+      await invoke("copy_clip", { id: entry.id });
+      setFeedback("copied");
+      window.setTimeout(() => invoke("hide_popup"), 700);
     } catch {
-      setError(true);
-      window.setTimeout(() => setError(false), 1500);
+      setFeedback("error");
     }
+    window.setTimeout(() => setFeedback("idle"), 1200);
   };
 
   const remove = (e: React.MouseEvent) => {
@@ -45,10 +49,10 @@ function ClipItem({ entry, index, onHover }: ItemProps) {
 
   return (
     <div
-      className={`clip ${error ? "is-error" : ""}`}
+      className={`clip ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms` }}
-      title="點擊貼到原本的視窗"
-      onClick={paste}
+      title="點擊複製"
+      onClick={copy}
       onMouseEnter={() => { if (isLong(entry.text)) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
       onMouseLeave={cancelHover}
     >
@@ -56,8 +60,8 @@ function ClipItem({ entry, index, onHover }: ItemProps) {
       <div className="clip-meta">
         <span>{hhmm(entry.copiedMs)}</span>
         {entry.text.length > SHOW_CHARS && <span>{entry.text.length.toLocaleString()} 字</span>}
-        {error && <span className="clip-error">貼上失敗</span>}
       </div>
+      <div className="feedback">{feedback === "copied" ? "已複製" : feedback === "error" ? "複製失敗" : ""}</div>
       <button className="clip-del" title="刪除這筆" aria-label="刪除這筆" onClick={remove}>×</button>
     </div>
   );

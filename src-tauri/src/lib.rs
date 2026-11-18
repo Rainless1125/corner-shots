@@ -61,7 +61,7 @@ pub fn run() {
             settings::set_autostart,
             settings::open_settings,
             clipboard::list_clipboard,
-            clipboard::paste_clip,
+            clipboard::copy_clip,
             clipboard::remove_clip,
             clipboard::clear_clips
         ])

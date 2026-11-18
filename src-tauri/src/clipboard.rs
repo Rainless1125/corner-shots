@@ -1,4 +1,4 @@
-//! 剪貼簿文字歷史:背景監看、只存在記憶體、點選後放回剪貼簿並自動貼上。
+//! 剪貼簿文字歷史:背景監看、只存在記憶體、點選後放回剪貼簿。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,16 +6,13 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::cliplogic::{self, ClipEntry};
 use crate::platform;
-use crate::popup::{self, SharedPopup};
 
 pub const EVENT_CHANGED: &str = "clipboard-changed";
 const POLL: Duration = Duration::from_millis(400);
-/// 收起視窗後等多久再送出 Ctrl+V(滑出動畫 180ms + 餘裕)
-const PASTE_DELAY: Duration = Duration::from_millis(260);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -118,27 +115,11 @@ pub fn list_clipboard(clips: State<'_, SharedClips>) -> ClipList {
     ClipList { enabled: clips.settings().enabled, items: clips.entries.lock().unwrap().clone() }
 }
 
-/// 把歷史中的一筆放回剪貼簿、收起視窗,並對原本的前景視窗送出 Ctrl+V。
+/// 把歷史中的一筆放回剪貼簿。收起視窗由前端在顯示回饋後處理,與點選截圖的行為一致。
 #[tauri::command]
-pub fn paste_clip(
-    app: AppHandle,
-    clips: State<'_, SharedClips>,
-    popup: State<'_, SharedPopup>,
-    id: u64,
-) -> Result<(), String> {
+pub fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
     let text = clips.find(id).ok_or("找不到這筆內容")?;
-    crate::actions::with_clipboard(|c| c.set_text(text.clone()))?;
-    popup::hide(&app, popup.inner());
-
-    let own = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
-    thread::spawn(move || {
-        thread::sleep(PASTE_DELAY);
-        // 視窗不搶焦點,所以前景仍是使用者原本的程式;萬一是自己(例如剛用過搜尋框)就不貼,只留在剪貼簿
-        if platform::foreground_window() != own.unwrap_or(0) {
-            platform::send_ctrl_v();
-        }
-    });
-    Ok(())
+    crate::actions::with_clipboard(|c| c.set_text(text.clone()))
 }
 
 #[tauri::command]
