@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font-family: "Segoe UI Variable", "Segoe UI", sans-serif; }
+html, body, #root { margin: 0; height: 100%; background: transparent; }
+.panel {
+  height: 100%; box-sizing: border-box; padding: 16px;
+  border-radius: 12px; background: rgba(32, 32, 32, 0.6); color: #fff;
+}
