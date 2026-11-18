@@ -1,6 +1,7 @@
 mod geometry;
 mod actions;
 mod autostart;
+mod debuglog;
 mod hot_corner;
 mod library;
 mod paths;

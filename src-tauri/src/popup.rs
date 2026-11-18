@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::geometry::{corner_zone, place_in_corner, Rect};
 use crate::hot_corner::{SharedConfig, TriggerPayload};
+use crate::debuglog;
 use crate::platform::{self, cursor_info};
 use crate::trigger::DwellTrigger;
 
@@ -75,12 +76,15 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         if let Ok(hwnd) = win2.hwnd() {
             platform::set_no_activate(hwnd.0 as _, true);
             platform::show_no_activate(hwnd.0 as _);
-            platform::keep_frame_active(hwnd.0 as _); // 重複呼叫無害:SetWindowSubclass 會取代同 id 的子類別
+            let before = platform::frame_state(hwnd.0 as _);
+            // 材質只在「標題列啟用」時才是毛玻璃,未啟用時會變成純色灰底。
+            // 視窗刻意不取得焦點,所以每次顯示後都強制送一次「啟用」;重複呼叫無害
+            platform::keep_frame_active(hwnd.0 as _);
+            debuglog::log(&format!("show before[{before}] after[{}]", platform::frame_state(hwnd.0 as _)));
         }
         #[cfg(not(windows))]
         let _ = win2.show();
-        // 視窗從未顯示過就套用的 Acrylic 可能不會生效(第一次彈出變成純色灰底),
-        // 所以每次顯示之後再套用一次,確保已合成過的視窗帶有毛玻璃
+        // 每次顯示都重新套用材質與深淺色:tao 在系統主題變更時會改寫視窗的深淺色屬性
         apply_vibrancy(&app2, !popup2.light.load(Ordering::SeqCst), false);
         popup2.visible.store(true, Ordering::SeqCst);
         let _ = app2.emit(EVENT_SHOWN, ());
@@ -138,12 +142,17 @@ pub fn hide(app: &AppHandle, popup: &SharedPopup) {
     }
     let _ = app.emit(EVENT_HIDING, ());
     let app = app.clone();
+    let popup = popup.clone();
     thread::spawn(move || {
         thread::sleep(HIDE_ANIM);
         // 顯示是用原生 API 繞過 Tauri 的(為了不搶焦點),Tauri 因此以為視窗一直是隱藏的,
         // 呼叫它的 hide() 會被判定為「沒有變化」而什麼都不做。隱藏也必須走原生 API。
         let app2 = app.clone();
         let _ = app.run_on_main_thread(move || {
+            // 滑出動畫期間若又被觸發顯示,就不能把新顯示的視窗關掉
+            if popup.visible.load(Ordering::SeqCst) {
+                return;
+            }
             let Some(w) = app2.get_webview_window("main") else { return };
             #[cfg(windows)]
             if let Ok(hwnd) = w.hwnd() {
@@ -177,11 +186,10 @@ fn apply_vibrancy(app: &AppHandle, dark: bool, clear: bool) -> bool {
     #[cfg(windows)]
     {
         let Some(win) = app.get_webview_window("main") else { return false };
-        // Win11 22H2+:優先用系統層級 Acrylic(不受視窗焦點影響)
+        // Win11 22H2+ 上 apply_acrylic 會套用系統材質 DWMSBT_TRANSIENTWINDOW,
+        // 染色由視窗的深淺色屬性決定;Win10 則用 tint 參數
         if let Ok(hwnd) = win.hwnd() {
-            if platform::apply_system_backdrop(hwnd.0 as _, dark) {
-                return true;
-            }
+            platform::set_dark_mode(hwnd.0 as _, dark);
         }
         let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
         if clear {
