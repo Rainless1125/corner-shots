@@ -60,6 +60,18 @@ jobs:
           }
           Write-Host "OK: 未依賴 VC++ 執行階段"
 
+      # 每次建置都打包 zip,讓 PR 的建置也能驗證這一步;檔名使用 package.json 的版本號
+      - name: 打包 zip
+        id: pack
+        shell: pwsh
+        run: |
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $zip = "corner-shots-v$ver-windows.zip"
+          Compress-Archive -Path "src-tauri/target/release/corner-shots.exe" -DestinationPath $zip
+          Write-Host "$zip : $([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB"
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
       - uses: actions/upload-artifact@v4
         with:
           name: corner-shots-windows
@@ -72,5 +84,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" "src-tauri/target/release/corner-shots.exe" `
+          # 標籤必須與 package.json 的版本號一致,避免發佈出版本號錯誤的 exe
+          $expected = "v${{ steps.pack.outputs.version }}"
+          if ("${{ github.ref_name }}" -ne $expected) {
+            throw "標籤 ${{ github.ref_name }} 與版本號 $expected 不一致:請先更新 package.json、Cargo.toml、tauri.conf.json 的版本號"
+          }
+          # 同時附上 exe 與 zip:有些環境無法直接下載 exe,zip 可作為替代
+          gh release create "${{ github.ref_name }}" "src-tauri/target/release/corner-shots.exe" "${{ steps.pack.outputs.zip }}" `
             --title "${{ github.ref_name }}" --generate-notes
