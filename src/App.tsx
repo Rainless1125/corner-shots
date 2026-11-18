@@ -97,6 +97,8 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [glass, setGlass] = useState(false); // 原生毛玻璃是否可用
+  const glassRef = useRef(false);
+  glassRef.current = glass;
   const [preview, setPreview] = useState<ShotItem | null>(null);
 
   const reload = useCallback(() => {
@@ -123,6 +125,10 @@ export default function App() {
     const subs = [
       listen("popup-shown", () => {
         clearTimeout(hideTimer);
+        // 啟動時視窗尚未顯示過,套用毛玻璃可能失敗;彈出時若仍不可用就重試
+        if (!glassRef.current) {
+          invoke<boolean>("set_vibrancy", { dark: resolveDark(theme) }).then(setGlass).catch(() => {});
+        }
         reload();
         setShown(true);
       }),
@@ -134,7 +140,7 @@ export default function App() {
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload]);
+  }, [reload, theme]);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();

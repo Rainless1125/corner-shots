@@ -28,6 +28,8 @@ pub struct PopupState {
     visible: AtomicBool,
     /// 前端在拖曳檔案到其他程式時設為 true,避免游標離開視窗而被收起
     hold: AtomicBool,
+    /// 最近一次前端回報的主題是否為淺色(預設 false = 深色),每次彈出時用來重新套用毛玻璃染色
+    light: AtomicBool,
 }
 
 pub type SharedPopup = Arc<PopupState>;
@@ -75,6 +77,9 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         }
         #[cfg(not(windows))]
         let _ = win2.show();
+        // 視窗從未顯示過就套用的 Acrylic 可能不會生效(第一次彈出變成純色灰底),
+        // 所以每次顯示之後再套用一次,確保已合成過的視窗帶有毛玻璃
+        apply_vibrancy(&app2, !popup2.light.load(Ordering::SeqCst), false);
         popup2.visible.store(true, Ordering::SeqCst);
         let _ = app2.emit(EVENT_SHOWN, ());
         spawn_leave_watcher(app2.clone(), popup2.clone(), payload2, rect);
@@ -164,23 +169,32 @@ pub fn hide_popup(app: AppHandle, state: tauri::State<'_, SharedPopup>) {
     hide(&app, state.inner());
 }
 
-/// 毛玻璃(Acrylic)。`dark` 決定染色;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
-#[tauri::command]
-pub fn set_vibrancy(app: AppHandle, dark: bool) -> bool {
+/// 套用毛玻璃(Acrylic)。`clear` 為 true 時先清除舊效果(換主題用);
+/// 每次彈出時重新套用則不清除,避免閃爍。成功回傳 true。
+fn apply_vibrancy(app: &AppHandle, dark: bool, clear: bool) -> bool {
     #[cfg(windows)]
     {
         let Some(win) = app.get_webview_window("main") else { return false };
         let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
-        let _ = window_vibrancy::clear_acrylic(&win);
+        if clear {
+            let _ = window_vibrancy::clear_acrylic(&win);
+        }
         // Acrylic 需要 Win10 1803+;更舊的系統退回一般模糊
         return window_vibrancy::apply_acrylic(&win, Some(tint)).is_ok()
             || window_vibrancy::apply_blur(&win, Some(tint)).is_ok();
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, dark);
+        let _ = (app, dark, clear);
         false
     }
+}
+
+/// 前端回報主題並要求套用毛玻璃;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
+#[tauri::command]
+pub fn set_vibrancy(app: AppHandle, state: tauri::State<'_, SharedPopup>, dark: bool) -> bool {
+    state.light.store(!dark, Ordering::SeqCst);
+    apply_vibrancy(&app, dark, true)
 }
 
 /// 搜尋框需要鍵盤時,暫時讓視窗可取得焦點;結束後恢復不搶焦點。
