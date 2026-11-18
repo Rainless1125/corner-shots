@@ -98,6 +98,42 @@ pub fn round_corners(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// Win11 22H2+ 的系統層級 Acrylic(DWMSBT_TRANSIENTWINDOW,專為彈出視窗/浮出面板設計)。
+/// 舊式 SetWindowCompositionAttribute 的 Acrylic 在視窗未取得焦點時會退化成純色,
+/// 而我們的視窗刻意從不取得焦點;系統層級的 transient 材質不依賴焦點狀態。
+/// 不支援(Win10、Win11 21H2)時回傳 false,由呼叫端退回舊式做法。
+#[cfg(windows)]
+pub fn apply_system_backdrop(hwnd: windows_sys::Win32::Foundation::HWND, dark: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
+    use windows_sys::Win32::UI::Controls::MARGINS;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+    unsafe {
+        let dark_flag: i32 = dark as i32;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_flag as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let kind = DWMSBT_TRANSIENTWINDOW;
+        let hr = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &kind as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        if hr != 0 {
+            return false;
+        }
+        // 讓材質延伸到整個客戶區,WebView 的透明區域才會透出
+        let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        DwmExtendFrameIntoClientArea(hwnd, &margins);
+        true
+    }
+}
+
 /// 顯示並置頂,但不啟用(不搶走目前視窗的焦點)。
 #[cfg(windows)]
 pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {

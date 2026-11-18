@@ -175,6 +175,12 @@ fn apply_vibrancy(app: &AppHandle, dark: bool, clear: bool) -> bool {
     #[cfg(windows)]
     {
         let Some(win) = app.get_webview_window("main") else { return false };
+        // Win11 22H2+:優先用系統層級 Acrylic(不受視窗焦點影響)
+        if let Ok(hwnd) = win.hwnd() {
+            if platform::apply_system_backdrop(hwnd.0 as _, dark) {
+                return true;
+            }
+        }
         let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
         if clear {
             let _ = window_vibrancy::clear_acrylic(&win);
