@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, "feat/**", "chore/**"]
+    branches: [main, "feat/**", "chore/**", "fix/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

@@ -133,9 +133,18 @@ pub fn hide(app: &AppHandle, popup: &SharedPopup) {
     let app = app.clone();
     thread::spawn(move || {
         thread::sleep(HIDE_ANIM);
-        if let Some(w) = app.get_webview_window("main") {
+        // 顯示是用原生 API 繞過 Tauri 的(為了不搶焦點),Tauri 因此以為視窗一直是隱藏的,
+        // 呼叫它的 hide() 會被判定為「沒有變化」而什麼都不做。隱藏也必須走原生 API。
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(w) = app2.get_webview_window("main") else { return };
+            #[cfg(windows)]
+            if let Ok(hwnd) = w.hwnd() {
+                platform::hide_window(hwnd.0 as _);
+            }
+            #[cfg(not(windows))]
             let _ = w.hide();
-        }
+        });
     });
 }
 
@@ -184,7 +193,10 @@ pub fn set_popup_focusable(app: AppHandle, focusable: bool) {
             platform::set_no_activate(hwnd.0 as _, !focusable);
         }
         if focusable {
-            let _ = win.set_focus();
+            // 同樣用原生 API:Tauri 不知道視窗已被我們顯示,set_focus 可能被略過
+            if let Ok(hwnd) = win.hwnd() {
+                platform::focus_window(hwnd.0 as _);
+            }
         }
     }
     #[cfg(not(windows))]

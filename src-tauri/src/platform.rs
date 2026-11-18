@@ -116,6 +116,24 @@ pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// 隱藏視窗。與 show_no_activate 成對使用(兩者都繞過 Tauri/tao 的可見性狀態)。
+#[cfg(windows)]
+pub fn hide_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+/// 讓視窗取得鍵盤焦點(搜尋框用)。
+#[cfg(windows)]
+pub fn focus_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe {
+        SetForegroundWindow(hwnd);
+    }
+}
+
 /// 前景是否有全螢幕程式(遊戲、簡報、全螢幕影片)。查詢失敗時視為否。
 #[cfg(windows)]
 pub fn fullscreen_app_active() -> bool {
