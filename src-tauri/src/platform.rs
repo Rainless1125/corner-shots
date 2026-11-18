@@ -228,3 +228,130 @@ pub fn fullscreen_app_active() -> bool {
 pub fn fullscreen_app_active() -> bool {
     false
 }
+
+// ---------------- 剪貼簿 ----------------
+
+pub enum ClipRead {
+    /// 剪貼簿正被其他程式開著,稍後再試
+    Busy,
+    /// 不是文字、太大,或來源要求不要記錄(密碼管理器等)
+    Skip,
+    Text(String),
+}
+
+#[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+pub fn clipboard_sequence() -> u32 {
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_sequence() -> u32 {
+    0
+}
+
+/// 讀取剪貼簿文字。遵守 Windows 剪貼簿歷史的慣例標記:
+/// - ExcludeClipboardContentFromMonitorProcessing / Clipboard Viewer Ignore:不得記錄
+/// - CanIncludeInClipboardHistory 值為 0:不得記錄
+/// 密碼管理器(Bitwarden、1Password、KeePass 等)會設定這些標記。
+#[cfg(windows)]
+pub fn read_clipboard_text() -> ClipRead {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+
+    unsafe {
+        let exclude = RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr());
+        let ignore = RegisterClipboardFormatW(wide("Clipboard Viewer Ignore").as_ptr());
+        let history = RegisterClipboardFormatW(wide("CanIncludeInClipboardHistory").as_ptr());
+        if (exclude != 0 && IsClipboardFormatAvailable(exclude) != 0)
+            || (ignore != 0 && IsClipboardFormatAvailable(ignore) != 0)
+            || IsClipboardFormatAvailable(CF_UNICODETEXT) == 0
+        {
+            return ClipRead::Skip;
+        }
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return ClipRead::Busy;
+        }
+
+        let mut result = ClipRead::Skip;
+        let mut allowed = true;
+        if history != 0 && IsClipboardFormatAvailable(history) != 0 {
+            let h = GetClipboardData(history);
+            if !h.is_null() {
+                let p = GlobalLock(h as _) as *const u32;
+                if !p.is_null() {
+                    if GlobalSize(h as _) >= 4 && *p == 0 {
+                        allowed = false;
+                    }
+                    GlobalUnlock(h as _);
+                }
+            }
+        }
+        if allowed {
+            let h = GetClipboardData(CF_UNICODETEXT);
+            if !h.is_null() {
+                let size = GlobalSize(h as _);
+                // 太大的內容直接略過,連讀都不讀
+                if size <= (crate::cliplogic::MAX_TEXT_BYTES + 2) * 2 {
+                    let p = GlobalLock(h as _) as *const u16;
+                    if !p.is_null() {
+                        let max = size / 2;
+                        let mut n = 0;
+                        while n < max && *p.add(n) != 0 {
+                            n += 1;
+                        }
+                        let text = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                        GlobalUnlock(h as _);
+                        result = ClipRead::Text(text);
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_clipboard_text() -> ClipRead {
+    ClipRead::Skip
+}
+
+#[cfg(windows)]
+pub fn foreground_window() -> isize {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
+}
+
+#[cfg(not(windows))]
+pub fn foreground_window() -> isize {
+    0
+}
+
+/// 對目前的前景視窗送出 Ctrl+V。
+#[cfg(windows)]
+pub fn send_ctrl_v() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
+    };
+    const VK_V: u16 = 0x56;
+    let key = |vk: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 },
+        },
+    };
+    let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
+    unsafe {
+        SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn send_ctrl_v() {}

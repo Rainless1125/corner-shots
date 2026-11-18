@@ -3,6 +3,14 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { groupByDay } from "./lib/group";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
+import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
+
+type Tab = "shots" | "clips";
+const TAB_KEY = "corner-shots.tab";
+const loadTab = (): Tab => {
+  try { return localStorage.getItem(TAB_KEY) === "clips" ? "clips" : "shots"; } catch { return "shots"; }
+};
+type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry } | null;
 
 interface ShotItem { id: string; path: string; name: string; modifiedMs: number }
 interface ListResult { folder: string; exists: boolean; items: ShotItem[] }
@@ -99,11 +107,35 @@ export default function App() {
   const [glass, setGlass] = useState(false); // 原生毛玻璃是否可用
   const glassRef = useRef(false);
   glassRef.current = glass;
-  const [preview, setPreview] = useState<ShotItem | null>(null);
+  const [preview, setPreview] = useState<Preview>(null);
+  const [tab, setTab] = useState<Tab>(loadTab);
+  const [clips, setClips] = useState<ClipList | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const reload = useCallback(() => {
     invoke<ListResult>("list_screenshots").then(setData).catch(() => setData(null));
   }, []);
+  const reloadClips = useCallback(() => {
+    invoke<ClipList>("list_clipboard").then(setClips).catch(() => setClips(null));
+  }, []);
+
+  const switchTab = (t: Tab) => {
+    setTab(t);
+    setPreview(null);
+    setConfirmClear(false);
+    try { localStorage.setItem(TAB_KEY, t); } catch { /* 無法儲存時只影響下次預設分頁 */ }
+  };
+
+  // 清除全部:按一次進入確認狀態,3 秒內再按一次才清除(不搶焦點的視窗無法使用系統確認對話框)
+  const clearClips = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      window.setTimeout(() => setConfirmClear(false), 3000);
+      return;
+    }
+    setConfirmClear(false);
+    invoke("clear_clips");
+  };
 
   // 主題:套用到 <html>,並同步毛玻璃染色
   useEffect(() => {
@@ -130,17 +162,20 @@ export default function App() {
           invoke<boolean>("set_vibrancy", { dark: resolveDark(theme) }).then(setGlass).catch(() => {});
         }
         reload();
+        reloadClips();
         setShown(true);
       }),
       listen("popup-hiding", () => {
         setShown(false);
         setPreview(null);
-        hideTimer = window.setTimeout(() => { setData(null); setQuery(""); }, 300);
+        setConfirmClear(false);
+        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
+      listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, theme]);
+  }, [reload, reloadClips, theme]);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -159,8 +194,18 @@ export default function App() {
   return (
     <main className={`panel ${shown ? "is-shown" : ""} ${glass ? "is-glass" : ""}`}>
       <header>
-        <h1>截圖</h1>
-        <span className="count">{data?.exists ? `${total} 張` : ""}</span>
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "shots"} className={tab === "shots" ? "on" : ""} onClick={() => switchTab("shots")}>截圖</button>
+          <button role="tab" aria-selected={tab === "clips"} className={tab === "clips" ? "on" : ""} onClick={() => switchTab("clips")}>剪貼簿</button>
+        </div>
+        <span className="count">
+          {tab === "shots" ? (data?.exists ? `${total} 張` : "") : clips?.enabled ? `${clips.items.length} 筆` : ""}
+        </span>
+        {tab === "clips" && !!clips?.items.length && (
+          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除所有剪貼簿歷史">
+            {confirmClear ? "確定清除?" : "清除"}
+          </button>
+        )}
         <button className="theme-btn" onClick={() => setTheme(NEXT_THEME[theme])} title="切換主題">
           {THEME_LABEL[theme]}
         </button>
@@ -172,7 +217,7 @@ export default function App() {
         </svg>
         <input
           value={query}
-          placeholder="搜尋檔名"
+          placeholder={tab === "shots" ? "搜尋檔名" : "搜尋文字"}
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => searchFocus(true)}
@@ -181,26 +226,36 @@ export default function App() {
         />
       </label>
 
-      {data && !data.exists && <p className="hint">找不到資料夾<br /><code>{data.folder}</code></p>}
-      {data?.exists && data.items.length === 0 && <p className="hint">資料夾內還沒有圖片</p>}
-      {data?.exists && data.items.length > 0 && total === 0 && <p className="hint">沒有符合「{query}」的截圖</p>}
+      {tab === "shots" && data && !data.exists && <p className="hint">找不到資料夾<br /><code>{data.folder}</code></p>}
+      {tab === "shots" && data?.exists && data.items.length === 0 && <p className="hint">資料夾內還沒有圖片</p>}
+      {tab === "shots" && data?.exists && data.items.length > 0 && total === 0 && <p className="hint">沒有符合「{query}」的截圖</p>}
 
-      <div className="scroll" onScroll={() => setPreview(null)}>
-        {groups.map((g) => (
-          <section key={g.key}>
-            <h2>{g.label}</h2>
-            <div className="grid">
-              {g.items.map((it) => <Thumb key={it.id} item={it} index={index++} onHover={setPreview} />)}
-            </div>
-          </section>
-        ))}
+      <div className="scroll" key={tab} onScroll={() => setPreview(null)}>
+        {tab === "shots"
+          ? groups.map((g) => (
+              <section key={g.key}>
+                <h2>{g.label}</h2>
+                <div className="grid">
+                  {g.items.map((it) => (
+                    <Thumb key={it.id} item={it} index={index++} onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)} />
+                  ))}
+                </div>
+              </section>
+            ))
+          : <ClipsView data={clips} query={query} onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)} />}
       </div>
 
       <div className={`preview ${preview ? "is-open" : ""}`} aria-hidden={!preview}>
-        {preview && (
+        {preview?.kind === "shot" && (
           <>
-            <img src={previewSrc(preview.id)} alt="" draggable={false} />
-            <div className="preview-name">{preview.name}</div>
+            <img src={previewSrc(preview.item.id)} alt="" draggable={false} />
+            <div className="preview-name">{preview.item.name}</div>
+          </>
+        )}
+        {preview?.kind === "clip" && (
+          <>
+            <pre className="preview-text">{preview.entry.text.slice(0, 4000)}</pre>
+            <div className="preview-name">{preview.entry.text.length.toLocaleString()} 字</div>
           </>
         )}
       </div>

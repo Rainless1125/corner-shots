@@ -1,6 +1,8 @@
 mod geometry;
 mod actions;
 mod autostart;
+mod clipboard;
+mod cliplogic;
 mod debuglog;
 mod hot_corner;
 mod library;
@@ -32,6 +34,7 @@ pub fn run() {
     let popup: popup::SharedPopup = Arc::new(popup::PopupState::default());
 
     let library = library::Library::new(loaded.library);
+    let clips = clipboard::ClipHistory::new(loaded.clipboard);
 
     tauri::Builder::default()
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
@@ -43,6 +46,7 @@ pub fn run() {
         .manage(config.clone())
         .manage(popup.clone())
         .manage(library.clone())
+        .manage(clips.clone())
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
             popup::hide_popup,
@@ -55,13 +59,18 @@ pub fn run() {
             settings::get_settings,
             settings::save_settings,
             settings::set_autostart,
-            settings::open_settings
+            settings::open_settings,
+            clipboard::list_clipboard,
+            clipboard::paste_clip,
+            clipboard::remove_clip,
+            clipboard::clear_clips
         ])
         .setup(move |app| {
             popup::setup_window(app.handle());
             autostart::refresh_path();
             tray::setup(app.handle())?;
             library::spawn_watcher(app.handle().clone(), library.clone());
+            clipboard::spawn_watcher(app.handle().clone(), clips.clone());
             hot_corner::spawn(app.handle().clone(), config.clone(), popup.clone());
             Ok(())
         })
