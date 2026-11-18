@@ -1,0 +1,176 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+
+use crate::geometry::{corner_zone, place_in_corner, Rect};
+use crate::hot_corner::{SharedConfig, TriggerPayload};
+use crate::platform::{self, cursor_info};
+use crate::trigger::DwellTrigger;
+
+pub const EVENT_SHOWN: &str = "popup-shown";
+pub const EVENT_HIDING: &str = "popup-hiding";
+
+/// 視窗邏輯尺寸與邊距
+const WIN_W: f64 = 420.0;
+const WIN_H: f64 = 560.0;
+const MARGIN: f64 = 12.0;
+/// 游標離開後多久才收起;給游標從螢幕角落移到視窗的時間
+const LEAVE_GRACE: Duration = Duration::from_millis(500);
+/// 收起前留給前端播放滑出動畫的時間
+const HIDE_ANIM: Duration = Duration::from_millis(180);
+const WATCH_INTERVAL: Duration = Duration::from_millis(60);
+
+#[derive(Default)]
+pub struct PopupState {
+    visible: AtomicBool,
+    /// 前端在拖曳檔案到其他程式時設為 true,避免游標離開視窗而被收起
+    hold: AtomicBool,
+}
+
+pub type SharedPopup = Arc<PopupState>;
+
+pub fn setup_window(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(w) = app.get_webview_window("main") {
+        if let Ok(hwnd) = w.hwnd() {
+            platform::make_no_activate(hwnd.0 as _);
+            platform::round_corners(hwnd.0 as _);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+/// 熱區觸發時呼叫:略過全螢幕程式,定位後在不搶焦點的情況下顯示。
+pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
+    if popup.visible.load(Ordering::SeqCst) || platform::fullscreen_app_active() {
+        return;
+    }
+    let Some(win) = app.get_webview_window("main") else { return };
+
+    let s = payload.scale;
+    let rect = place_in_corner(
+        payload.work_area,
+        payload.corner,
+        (WIN_W * s).round() as i32,
+        (WIN_H * s).round() as i32,
+        (MARGIN * s).round() as i32,
+    );
+    let (app2, popup2, win2) = (app.clone(), popup.clone(), win.clone());
+    let payload2 = payload.clone();
+    let _ = app.run_on_main_thread(move || {
+        // 先定位再改尺寸,最後再定位一次:跨不同 DPI 螢幕時系統會重算尺寸
+        let pos = PhysicalPosition::new(rect.left, rect.top);
+        let size = PhysicalSize::new(rect.width() as u32, rect.height() as u32);
+        let _ = win2.set_position(pos);
+        let _ = win2.set_size(size);
+        let _ = win2.set_position(pos);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win2.hwnd() {
+            platform::set_no_activate(hwnd.0 as _, true);
+            platform::show_no_activate(hwnd.0 as _);
+        }
+        #[cfg(not(windows))]
+        let _ = win2.show();
+        popup2.visible.store(true, Ordering::SeqCst);
+        let _ = app2.emit(EVENT_SHOWN, ());
+        spawn_leave_watcher(app2.clone(), popup2.clone(), payload2, rect);
+    });
+}
+
+/// 視窗顯示期間監看游標;離開「視窗 + 熱區 + 兩者之間」的範圍超過寬限時間就收起。
+fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPayload, win: Rect) {
+    let config: SharedConfig = app.state::<SharedConfig>().inner().clone();
+    thread::spawn(move || {
+        let cfg = config.lock().unwrap().clone();
+        let edge = ((cfg.edge_px as f64 * payload.scale).round() as i32).max(1);
+        let zone = corner_zone(payload.monitor, payload.corner, edge);
+        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone);
+
+        let mut leave = DwellTrigger::new(LEAVE_GRACE);
+        loop {
+            thread::sleep(WATCH_INTERVAL);
+            if !popup.visible.load(Ordering::SeqCst) {
+                return;
+            }
+            let outside = match cursor_info() {
+                Some(c) => !inner.contains(c.x, c.y),
+                None => false,
+            };
+            let outside = outside && !popup.hold.load(Ordering::SeqCst);
+            if leave.update(outside, Instant::now()) {
+                hide(&app, &popup);
+                return;
+            }
+        }
+    });
+}
+
+pub fn hide(app: &AppHandle, popup: &SharedPopup) {
+    if !popup.visible.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let _ = app.emit(EVENT_HIDING, ());
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(HIDE_ANIM);
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.hide();
+        }
+    });
+}
+
+impl PopupState {
+    pub fn set_hold(&self, hold: bool) {
+        self.hold.store(hold, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub fn set_popup_hold(state: tauri::State<'_, SharedPopup>, hold: bool) {
+    state.hold.store(hold, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn hide_popup(app: AppHandle, state: tauri::State<'_, SharedPopup>) {
+    hide(&app, state.inner());
+}
+
+/// 毛玻璃(Acrylic)。`dark` 決定染色;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
+#[tauri::command]
+pub fn set_vibrancy(app: AppHandle, dark: bool) -> bool {
+    #[cfg(windows)]
+    {
+        let Some(win) = app.get_webview_window("main") else { return false };
+        let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
+        let _ = window_vibrancy::clear_acrylic(&win);
+        // Acrylic 需要 Win10 1803+;更舊的系統退回一般模糊
+        return window_vibrancy::apply_acrylic(&win, Some(tint)).is_ok()
+            || window_vibrancy::apply_blur(&win, Some(tint)).is_ok();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, dark);
+        false
+    }
+}
+
+/// 搜尋框需要鍵盤時,暫時讓視窗可取得焦點;結束後恢復不搶焦點。
+/// 這是使用者主動點擊搜尋框才會發生,一般的點選縮圖不會取得焦點。
+#[tauri::command]
+pub fn set_popup_focusable(app: AppHandle, focusable: bool) {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(hwnd) = win.hwnd() {
+            platform::set_no_activate(hwnd.0 as _, !focusable);
+        }
+        if focusable {
+            let _ = win.set_focus();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, focusable);
+}

@@ -1,0 +1,94 @@
+//! 點選縮圖後的動作:複製圖片、複製路徑、拖曳檔案到其他程式。
+
+use std::thread;
+use std::time::Duration;
+
+use tauri::{AppHandle, State};
+
+use crate::library::SharedLibrary;
+use crate::popup::SharedPopup;
+
+/// 剪貼簿可能被其他程式短暫占用,失敗時重試幾次。
+fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
+    let mut last = String::new();
+    for _ in 0..5 {
+        match arboard::Clipboard::new().map_err(|e| e.to_string()).and_then(|mut c| f(&mut c).map_err(|e| e.to_string())) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+        thread::sleep(Duration::from_millis(60));
+    }
+    Err(format!("剪貼簿無法使用:{last}"))
+}
+
+/// 複製「原圖」(不是縮圖)到剪貼簿。
+#[tauri::command]
+pub async fn copy_image(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String> {
+    let path = lib.path_for(&id)?;
+    // 解碼大圖較耗時,放到阻塞執行緒避免卡住其他指令
+    tauri::async_runtime::spawn_blocking(move || {
+        let rgba = image::open(&path).map_err(|e| format!("無法讀取圖片:{e}"))?.to_rgba8();
+        let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+        let bytes = rgba.into_raw();
+        with_clipboard(|c| {
+            c.set_image(arboard::ImageData { width: w, height: h, bytes: std::borrow::Cow::Borrowed(&bytes) })
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 複製檔案完整路徑(文字)。
+#[tauri::command]
+pub fn copy_path(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String> {
+    let path = lib.path_for(&id)?.to_string_lossy().into_owned();
+    with_clipboard(|c| c.set_text(path.clone()))
+}
+
+/// 以原生檔案拖放把截圖拖到其他程式(行為與檔案總管拖曳相同)。
+/// 拖曳期間暫停「離開自動收起」,放開後若成功投放就收起視窗。
+#[tauri::command]
+pub async fn start_drag(
+    app: AppHandle,
+    lib: State<'_, SharedLibrary>,
+    popup: State<'_, SharedPopup>,
+    id: String,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let path = lib.path_for(&id)?;
+        let preview = lib.thumb_file(&id)?;
+        let win = app.get_webview_window("main").ok_or("找不到主視窗")?;
+        let popup = popup.inner().clone();
+
+        popup.set_hold(true);
+        let (app2, popup2) = (app.clone(), popup.clone());
+        // OLE 拖放必須在擁有視窗的主執行緒執行;DoDragDrop 會一直阻塞到放開滑鼠
+        app.run_on_main_thread(move || {
+            let (app3, popup3) = (app2.clone(), popup2.clone());
+            let result = drag::start_drag(
+                &win,
+                drag::DragItem::Files(vec![path]),
+                drag::Image::File(preview),
+                move |res, _| {
+                    popup3.set_hold(false);
+                    if matches!(res, drag::DragResult::Dropped) {
+                        crate::popup::hide(&app3, &popup3);
+                    }
+                },
+                drag::Options::default(),
+            );
+            if result.is_err() {
+                popup2.set_hold(false);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, lib, popup, id);
+        Err("目前平台不支援拖曳".into())
+    }
+}
