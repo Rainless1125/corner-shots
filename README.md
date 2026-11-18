@@ -17,6 +17,7 @@
 | `data/settings.json` | 設定 |
 | `data/thumbs/` | 縮圖快取(只保留最近 N 張) |
 | `data/webview/` | WebView2 使用者資料 |
+| `data/debug.log` | 診斷紀錄(每次彈出時的視窗狀態,不含個人資料;超過 256KB 自動輪替) |
 
 不會寫入 `%APPDATA%` / `%LOCALAPPDATA%`。唯一的例外是你**主動開啟**「開機自動啟動」時,會寫入目前使用者的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;關閉該選項會移除。
 
