@@ -40,6 +40,7 @@ pub fn setup_window(app: &AppHandle) {
         if let Ok(hwnd) = w.hwnd() {
             platform::make_no_activate(hwnd.0 as _);
             platform::round_corners(hwnd.0 as _);
+            platform::keep_frame_active(hwnd.0 as _);
         }
     }
     #[cfg(not(windows))]
@@ -74,6 +75,7 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         if let Ok(hwnd) = win2.hwnd() {
             platform::set_no_activate(hwnd.0 as _, true);
             platform::show_no_activate(hwnd.0 as _);
+            platform::keep_frame_active(hwnd.0 as _); // 重複呼叫無害:SetWindowSubclass 會取代同 id 的子類別
         }
         #[cfg(not(windows))]
         let _ = win2.show();

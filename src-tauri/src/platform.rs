@@ -134,6 +134,34 @@ pub fn apply_system_backdrop(hwnd: windows_sys::Win32::Foundation::HWND, dark: b
     }
 }
 
+/// 讓 DWM 永遠把視窗當成「啟用中」來繪製,但不真的取得焦點。
+/// 毛玻璃材質在視窗被判定為未啟用時會退化成純色灰底;我們的視窗刻意從不取得焦點,
+/// 所以改為攔截 WM_NCACTIVATE,一律以「啟用」處理。
+#[cfg(windows)]
+pub fn keep_frame_active(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE};
+
+    unsafe extern "system" fn proc(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        if msg == WM_NCACTIVATE {
+            return unsafe { DefSubclassProc(hwnd, msg, 1, lparam) };
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    unsafe {
+        SetWindowSubclass(hwnd, Some(proc), 1, 0);
+        SendMessageW(hwnd, WM_NCACTIVATE, 1, 0);
+    }
+}
+
 /// 顯示並置頂,但不啟用(不搶走目前視窗的焦點)。
 #[cfg(windows)]
 pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
