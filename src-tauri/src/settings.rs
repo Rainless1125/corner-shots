@@ -1,0 +1,116 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+use crate::hot_corner::{HotCornerConfig, SharedConfig};
+use crate::library::{LibrarySettings, SharedLibrary};
+use crate::tray::TrayState;
+use crate::{autostart, paths, rules};
+
+pub const EVENT_SETTINGS_CHANGED: &str = "settings-changed";
+
+/// 寫入 data/settings.json 的設定。缺少的欄位一律補預設值,方便日後新增設定項。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub library: LibrarySettings,
+    pub hot_corner: HotCornerConfig,
+}
+
+/// 給前端的設定:自啟動狀態以登錄檔為準,不存檔。
+#[derive(Debug, Serialize)]
+pub struct SettingsView {
+    #[serde(flatten)]
+    pub settings: Settings,
+    pub autostart: bool,
+}
+
+fn file() -> PathBuf {
+    paths::data_dir().join("settings.json")
+}
+
+/// 讀取設定;檔案不存在用預設值,損毀時把壞檔改名保留並用預設值。
+pub fn load() -> Settings {
+    let path = file();
+    let Ok(text) = fs::read_to_string(&path) else { return Settings::default() };
+    match serde_json::from_str(&text) {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = fs::rename(&path, path.with_extension("json.bad"));
+            Settings::default()
+        }
+    }
+}
+
+/// 先寫暫存檔再取代,避免寫到一半斷電造成設定損毀。
+fn save_to_disk(s: &Settings) -> Result<(), String> {
+    let path = file();
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| format!("無法寫入設定:{e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("無法寫入設定:{e}"))
+}
+
+#[tauri::command]
+pub fn get_settings(lib: State<'_, SharedLibrary>, cfg: State<'_, SharedConfig>) -> SettingsView {
+    SettingsView {
+        settings: Settings { library: lib.settings(), hot_corner: cfg.lock().unwrap().clone() },
+        autostart: autostart::is_enabled(),
+    }
+}
+
+#[tauri::command]
+pub fn save_settings(
+    app: AppHandle,
+    lib: State<'_, SharedLibrary>,
+    cfg: State<'_, SharedConfig>,
+    settings: Settings,
+) -> Result<(), String> {
+    rules::validate(
+        &settings.library.folder.to_string_lossy(),
+        settings.library.max_items,
+        settings.hot_corner.edge_px,
+        settings.hot_corner.dwell_ms,
+    )?;
+    save_to_disk(&settings)?;
+    // 熱區輪詢每次都讀最新設定;資料夾監看執行緒會在 1 秒內發現資料夾變更並重新監看
+    lib.set_settings(settings.library.clone());
+    *cfg.lock().unwrap() = settings.hot_corner.clone();
+    let _ = app.emit(EVENT_SETTINGS_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, tray: State<'_, TrayState>, enabled: bool) -> Result<bool, String> {
+    autostart::set_enabled(enabled)?;
+    let actual = autostart::is_enabled();
+    tray.sync_autostart(actual);
+    let _ = app.emit(EVENT_SETTINGS_CHANGED, ());
+    Ok(actual)
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle) -> Result<(), String> {
+    open_settings_window(&app)
+}
+
+/// 設定視窗是一般視窗(可取得焦點、可輸入),與不搶焦點的彈出視窗分開。
+pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html?view=settings".into()))
+        .title("corner-shots 設定")
+        .inner_size(460.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}

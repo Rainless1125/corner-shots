@@ -98,6 +98,78 @@ pub fn round_corners(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// 設定視窗的深淺色(DWMWA_USE_IMMERSIVE_DARK_MODE)。
+/// Win11 的 Acrylic 材質染色由這個屬性決定(window-vibrancy 的自訂顏色在 Win11 上不會生效)。
+#[cfg(windows)]
+pub fn set_dark_mode(hwnd: windows_sys::Win32::Foundation::HWND, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    let flag: i32 = dark as i32;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &flag as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+/// 診斷用:目前的標題列啟用狀態、系統材質種類、前景視窗是否為自己。
+#[cfg(windows)]
+pub fn frame_state(hwnd: windows_sys::Win32::Foundation::HWND) -> String {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowInfo, WINDOWINFO};
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const WS_ACTIVECAPTION: u32 = 0x0001;
+    unsafe {
+        let mut info: WINDOWINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<WINDOWINFO>() as u32;
+        let active = if GetWindowInfo(hwnd, &mut info) != 0 {
+            if info.dwWindowStatus & WS_ACTIVECAPTION != 0 { "active" } else { "inactive" }
+        } else {
+            "?"
+        };
+        let mut backdrop: i32 = -1;
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &mut backdrop as *mut i32 as *mut _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let fg_self = GetForegroundWindow() == hwnd;
+        format!("caption={active} backdrop={backdrop} foreground_is_self={fg_self}")
+    }
+}
+
+/// 讓 DWM 永遠把視窗當成「啟用中」來繪製,但不真的取得焦點。
+/// 毛玻璃材質在視窗被判定為未啟用時會退化成純色灰底;我們的視窗刻意從不取得焦點,
+/// 所以改為攔截 WM_NCACTIVATE,一律以「啟用」處理。
+#[cfg(windows)]
+pub fn keep_frame_active(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE};
+
+    unsafe extern "system" fn proc(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        if msg == WM_NCACTIVATE {
+            return unsafe { DefSubclassProc(hwnd, msg, 1, lparam) };
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    unsafe {
+        SetWindowSubclass(hwnd, Some(proc), 1, 0);
+        SendMessageW(hwnd, WM_NCACTIVATE, 1, 0);
+    }
+}
+
 /// 顯示並置頂,但不啟用(不搶走目前視窗的焦點)。
 #[cfg(windows)]
 pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
@@ -113,6 +185,24 @@ pub fn show_no_activate(hwnd: windows_sys::Win32::Foundation::HWND) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+    }
+}
+
+/// 隱藏視窗。與 show_no_activate 成對使用(兩者都繞過 Tauri/tao 的可見性狀態)。
+#[cfg(windows)]
+pub fn hide_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+/// 讓視窗取得鍵盤焦點(搜尋框用)。
+#[cfg(windows)]
+pub fn focus_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe {
+        SetForegroundWindow(hwnd);
     }
 }
 

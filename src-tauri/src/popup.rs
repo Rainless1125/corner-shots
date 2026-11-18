@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::geometry::{corner_zone, place_in_corner, Rect};
 use crate::hot_corner::{SharedConfig, TriggerPayload};
+use crate::debuglog;
 use crate::platform::{self, cursor_info};
 use crate::trigger::DwellTrigger;
 
@@ -28,6 +29,8 @@ pub struct PopupState {
     visible: AtomicBool,
     /// 前端在拖曳檔案到其他程式時設為 true,避免游標離開視窗而被收起
     hold: AtomicBool,
+    /// 最近一次前端回報的主題是否為淺色(預設 false = 深色),每次彈出時用來重新套用毛玻璃染色
+    light: AtomicBool,
 }
 
 pub type SharedPopup = Arc<PopupState>;
@@ -38,6 +41,7 @@ pub fn setup_window(app: &AppHandle) {
         if let Ok(hwnd) = w.hwnd() {
             platform::make_no_activate(hwnd.0 as _);
             platform::round_corners(hwnd.0 as _);
+            platform::keep_frame_active(hwnd.0 as _);
         }
     }
     #[cfg(not(windows))]
@@ -72,13 +76,33 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         if let Ok(hwnd) = win2.hwnd() {
             platform::set_no_activate(hwnd.0 as _, true);
             platform::show_no_activate(hwnd.0 as _);
+            let before = platform::frame_state(hwnd.0 as _);
+            // 材質只在「標題列啟用」時才是毛玻璃,未啟用時會變成純色灰底。
+            // 視窗刻意不取得焦點,所以每次顯示後都強制送一次「啟用」;重複呼叫無害
+            platform::keep_frame_active(hwnd.0 as _);
+            debuglog::log(&format!("show before[{before}] after[{}]", platform::frame_state(hwnd.0 as _)));
         }
         #[cfg(not(windows))]
         let _ = win2.show();
+        // 每次顯示都重新套用材質與深淺色:tao 在系統主題變更時會改寫視窗的深淺色屬性
+        apply_vibrancy(&app2, !popup2.light.load(Ordering::SeqCst), false);
         popup2.visible.store(true, Ordering::SeqCst);
         let _ = app2.emit(EVENT_SHOWN, ());
         spawn_leave_watcher(app2.clone(), popup2.clone(), payload2, rect);
     });
+}
+
+/// 不是由熱區觸發(系統匣、再次啟動)時,以游標所在螢幕與設定的角落顯示。
+pub fn show_at_cursor(app: &AppHandle, popup: &SharedPopup, config: &SharedConfig) {
+    let Some(info) = cursor_info() else { return };
+    let payload = TriggerPayload {
+        corner: config.lock().unwrap().corner,
+        monitor: info.monitor,
+        work_area: info.work_area,
+        scale: info.scale,
+        cursor: (info.x, info.y),
+    };
+    show(app, popup, &payload);
 }
 
 /// 視窗顯示期間監看游標;離開「視窗 + 熱區 + 兩者之間」的範圍超過寬限時間就收起。
@@ -88,7 +112,10 @@ fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPaylo
         let cfg = config.lock().unwrap().clone();
         let edge = ((cfg.edge_px as f64 * payload.scale).round() as i32).max(1);
         let zone = corner_zone(payload.monitor, payload.corner, edge);
-        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone);
+        // 範圍 = 視窗 + 熱區 + 觸發當下的游標位置(系統匣點擊時游標在工作列),及其間路徑
+        let (cx, cy) = payload.cursor;
+        let at_cursor = Rect { left: cx - 4, top: cy - 4, right: cx + 5, bottom: cy + 5 };
+        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone).union(at_cursor);
 
         let mut leave = DwellTrigger::new(LEAVE_GRACE);
         loop {
@@ -115,11 +142,25 @@ pub fn hide(app: &AppHandle, popup: &SharedPopup) {
     }
     let _ = app.emit(EVENT_HIDING, ());
     let app = app.clone();
+    let popup = popup.clone();
     thread::spawn(move || {
         thread::sleep(HIDE_ANIM);
-        if let Some(w) = app.get_webview_window("main") {
+        // 顯示是用原生 API 繞過 Tauri 的(為了不搶焦點),Tauri 因此以為視窗一直是隱藏的,
+        // 呼叫它的 hide() 會被判定為「沒有變化」而什麼都不做。隱藏也必須走原生 API。
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            // 滑出動畫期間若又被觸發顯示,就不能把新顯示的視窗關掉
+            if popup.visible.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(w) = app2.get_webview_window("main") else { return };
+            #[cfg(windows)]
+            if let Ok(hwnd) = w.hwnd() {
+                platform::hide_window(hwnd.0 as _);
+            }
+            #[cfg(not(windows))]
             let _ = w.hide();
-        }
+        });
     });
 }
 
@@ -139,23 +180,37 @@ pub fn hide_popup(app: AppHandle, state: tauri::State<'_, SharedPopup>) {
     hide(&app, state.inner());
 }
 
-/// 毛玻璃(Acrylic)。`dark` 決定染色;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
-#[tauri::command]
-pub fn set_vibrancy(app: AppHandle, dark: bool) -> bool {
+/// 套用毛玻璃(Acrylic)。`clear` 為 true 時先清除舊效果(換主題用);
+/// 每次彈出時重新套用則不清除,避免閃爍。成功回傳 true。
+fn apply_vibrancy(app: &AppHandle, dark: bool, clear: bool) -> bool {
     #[cfg(windows)]
     {
         let Some(win) = app.get_webview_window("main") else { return false };
+        // Win11 22H2+ 上 apply_acrylic 會套用系統材質 DWMSBT_TRANSIENTWINDOW,
+        // 染色由視窗的深淺色屬性決定;Win10 則用 tint 參數
+        if let Ok(hwnd) = win.hwnd() {
+            platform::set_dark_mode(hwnd.0 as _, dark);
+        }
         let tint = if dark { (20, 20, 24, 110) } else { (246, 246, 250, 140) };
-        let _ = window_vibrancy::clear_acrylic(&win);
+        if clear {
+            let _ = window_vibrancy::clear_acrylic(&win);
+        }
         // Acrylic 需要 Win10 1803+;更舊的系統退回一般模糊
         return window_vibrancy::apply_acrylic(&win, Some(tint)).is_ok()
             || window_vibrancy::apply_blur(&win, Some(tint)).is_ok();
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, dark);
+        let _ = (app, dark, clear);
         false
     }
+}
+
+/// 前端回報主題並要求套用毛玻璃;成功回傳 true,前端據此決定是否改用 CSS 備援底色。
+#[tauri::command]
+pub fn set_vibrancy(app: AppHandle, state: tauri::State<'_, SharedPopup>, dark: bool) -> bool {
+    state.light.store(!dark, Ordering::SeqCst);
+    apply_vibrancy(&app, dark, true)
 }
 
 /// 搜尋框需要鍵盤時,暫時讓視窗可取得焦點;結束後恢復不搶焦點。
@@ -168,7 +223,10 @@ pub fn set_popup_focusable(app: AppHandle, focusable: bool) {
             platform::set_no_activate(hwnd.0 as _, !focusable);
         }
         if focusable {
-            let _ = win.set_focus();
+            // 同樣用原生 API:Tauri 不知道視窗已被我們顯示,set_focus 可能被略過
+            if let Ok(hwnd) = win.hwnd() {
+                platform::focus_window(hwnd.0 as _);
+            }
         }
     }
     #[cfg(not(windows))]

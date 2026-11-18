@@ -1,12 +1,18 @@
 mod geometry;
 mod actions;
+mod autostart;
+mod debuglog;
 mod hot_corner;
 mod library;
 mod paths;
 mod platform;
 mod popup;
+mod rules;
 mod scan;
+mod settings;
+mod tray;
 mod trigger;
+mod webview;
 
 use std::sync::{Arc, Mutex};
 
@@ -15,14 +21,22 @@ pub fn run() {
     #[cfg(windows)]
     std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", paths::webview_dir());
 
-    let config: hot_corner::SharedConfig =
-        Arc::new(Mutex::new(hot_corner::HotCornerConfig::default()));
+    // Win10 可能沒有 WebView2:先提示再結束,而不是讓視窗建立失敗後無聲消失
+    if !webview::ensure_installed() {
+        return;
+    }
+
+    let loaded = settings::load();
+    let config: hot_corner::SharedConfig = Arc::new(Mutex::new(loaded.hot_corner));
 
     let popup: popup::SharedPopup = Arc::new(popup::PopupState::default());
 
-    let library = library::Library::new();
+    let library = library::Library::new(loaded.library);
 
     tauri::Builder::default()
+        // 免安裝程式重複執行時,只把已在執行的那一份叫出來
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_popup(app)))
+        .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, responder| {
             library::handle_thumb_request(ctx.app_handle(), req, responder);
         })
@@ -30,21 +44,23 @@ pub fn run() {
         .manage(popup.clone())
         .manage(library.clone())
         .invoke_handler(tauri::generate_handler![
-            hot_corner::get_hot_corner_config,
-            hot_corner::set_hot_corner_config,
             popup::set_popup_hold,
             popup::hide_popup,
             popup::set_vibrancy,
             popup::set_popup_focusable,
             library::list_screenshots,
-            library::get_library_settings,
-            library::set_library_settings,
             actions::copy_image,
             actions::copy_path,
-            actions::start_drag
+            actions::start_drag,
+            settings::get_settings,
+            settings::save_settings,
+            settings::set_autostart,
+            settings::open_settings
         ])
         .setup(move |app| {
             popup::setup_window(app.handle());
+            autostart::refresh_path();
+            tray::setup(app.handle())?;
             library::spawn_watcher(app.handle().clone(), library.clone());
             hot_corner::spawn(app.handle().clone(), config.clone(), popup.clone());
             Ok(())
