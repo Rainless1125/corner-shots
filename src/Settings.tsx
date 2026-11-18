@@ -7,6 +7,7 @@ type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 interface SettingsData {
   library: { folder: string; maxItems: number };
   hotCorner: { corner: Corner; edgePx: number; dwellMs: number };
+  clipboard: { enabled: boolean; maxItems: number };
   autostart: boolean;
 }
 
@@ -17,7 +18,7 @@ const CORNERS: { id: Corner; label: string }[] = [
   { id: "bottom-right", label: "右下" },
 ];
 
-const DEFAULTS = { maxItems: 60, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250 };
+const DEFAULTS = { maxItems: 60, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50 };
 
 export default function Settings() {
   const [data, setData] = useState<SettingsData | null>(null);
@@ -44,7 +45,7 @@ export default function Settings() {
 
   const save = async () => {
     try {
-      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner } });
+      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner, clipboard: data.clipboard } });
       setDirty(false);
       setStatus({ kind: "ok", text: "已儲存,立即生效" });
     } catch (e) {
@@ -66,6 +67,7 @@ export default function Settings() {
       ...d,
       library: { ...d.library, maxItems: DEFAULTS.maxItems },
       hotCorner: { corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
+      clipboard: { enabled: DEFAULTS.clipEnabled, maxItems: DEFAULTS.clipMax },
     }));
 
   return (
@@ -117,6 +119,28 @@ export default function Settings() {
           <input
             type="range" min={1} max={30} step={1} value={data.hotCorner.edgePx}
             onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, edgePx: Number(e.target.value) } }))}
+          />
+        </label>
+      </section>
+
+      <section className="card">
+        <h2>剪貼簿歷史</h2>
+        <label className="switch-row">
+          <span>
+            記錄複製的文字
+            <small>只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.clipboard.enabled}
+            onChange={(e) => patch((d) => ({ ...d, clipboard: { ...d.clipboard, enabled: e.target.checked } }))}
+          />
+        </label>
+        <label className="field">
+          <span>保留最近筆數</span>
+          <input
+            type="number" min={1} max={500} className="num" disabled={!data.clipboard.enabled}
+            value={data.clipboard.maxItems}
+            onChange={(e) => patch((d) => ({ ...d, clipboard: { ...d.clipboard, maxItems: Number(e.target.value) } }))}
           />
         </label>
       </section>

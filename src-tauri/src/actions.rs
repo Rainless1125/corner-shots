@@ -9,7 +9,7 @@ use crate::library::SharedLibrary;
 use crate::popup::SharedPopup;
 
 /// 剪貼簿可能被其他程式短暫占用,失敗時重試幾次。
-fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
+pub(crate) fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
     let mut last = String::new();
     for _ in 0..5 {
         match arboard::Clipboard::new().map_err(|e| e.to_string()).and_then(|mut c| f(&mut c).map_err(|e| e.to_string())) {

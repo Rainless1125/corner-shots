@@ -102,7 +102,7 @@ section h2 {
 .preview {
   position: absolute !important; inset: 0; padding: 18px; border-radius: 8px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-  background: var(--scrim); pointer-events: none;
+  background: var(--scrim); pointer-events: none; z-index: 10; /* 蓋過黏在頂端的日期標題 */
   opacity: 0 !important; transform: scale(0.97) !important;
   transition: opacity 140ms ease, transform 180ms ease !important;
 }
@@ -170,3 +170,46 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .settings footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 0 2px; }
 .settings footer .msg { flex: 1; font-size: 12px; color: var(--text-dim); }
 .msg.ok { color: #3fb950 !important; } .msg.error { color: #f85149 !important; }
+
+/* ---------- 分頁切換(截圖 / 剪貼簿) ---------- */
+.tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--chip); }
+.tabs button {
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text-dim);
+  background: transparent; border: 0; border-radius: 5px; padding: 3px 11px; cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); background: var(--chip-hover); box-shadow: 0 1px 2px var(--shadow); }
+.theme-btn.danger { background: rgba(196, 43, 28, 0.85); color: #fff; }
+
+/* ---------- 剪貼簿清單 ---------- */
+.clip-list { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+.clip {
+  position: relative; padding: 8px 30px 6px 10px; border-radius: 6px; background: var(--chip);
+  cursor: pointer; user-select: none;
+  animation: thumb-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: background 120ms ease, transform 120ms ease;
+}
+.clip:hover { background: var(--chip-hover); }
+.clip:active { transform: scale(0.99); }
+.clip { overflow: hidden; }
+.clip.has-feedback .feedback { opacity: 1; }
+.clip.is-error .feedback { background: rgba(196, 43, 28, 0.82); }
+.clip-text {
+  font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.clip-meta { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; color: var(--text-dim); }
+.clip-del {
+  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-dim);
+  font-size: 16px; line-height: 22px; cursor: pointer; opacity: 0; transition: opacity 120ms, background 120ms;
+}
+.clip:hover .clip-del { opacity: 1; }
+.clip-del:hover { background: var(--chip-hover); color: var(--text); }
+.preview-text {
+  margin: 0; max-width: 100%; max-height: calc(100% - 28px); overflow: hidden; box-sizing: border-box;
+  padding: 12px 14px; border-radius: 6px; background: var(--fallback-bg); box-shadow: 0 10px 30px var(--shadow);
+  font: 12.5px/1.5 "Cascadia Mono", Consolas, "Microsoft JhengHei UI", monospace;
+  white-space: pre-wrap; word-break: break-word; color: var(--text);
+}
