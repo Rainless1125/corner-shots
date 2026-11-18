@@ -11,6 +11,7 @@ mod scan;
 mod settings;
 mod tray;
 mod trigger;
+mod webview;
 
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +19,11 @@ pub fn run() {
     // WebView2 的使用者資料放在 exe 旁邊的 data/webview,不寫入 %APPDATA% / %LOCALAPPDATA%
     #[cfg(windows)]
     std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", paths::webview_dir());
+
+    // Win10 可能沒有 WebView2:先提示再結束,而不是讓視窗建立失敗後無聲消失
+    if !webview::ensure_installed() {
+        return;
+    }
 
     let loaded = settings::load();
     let config: hot_corner::SharedConfig = Arc::new(Mutex::new(loaded.hot_corner));

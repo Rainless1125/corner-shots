@@ -1,13 +1,46 @@
 # corner-shots
 
-游標停在螢幕右下角時彈出毛玻璃視窗,顯示截圖縮圖,點選複製或拖曳到其他應用程式。
+游標停在螢幕角落(預設右下角)時,彈出毛玻璃視窗,顯示截圖資料夾的縮圖。
+點擊縮圖複製圖片,也可以像檔案總管一樣把縮圖拖曳到其他程式。
 
-## 開發環境(Windows 10/11)
-Rust 工具鏈、Visual Studio 2022 C++ Build Tools(含 Windows SDK)、Node.js
+## 使用
+- 把游標移到螢幕右下角並停留約 0.25 秒,視窗就會彈出。
+- **點擊**縮圖:複製原圖到剪貼簿。**Shift+點擊**:複製檔案路徑。**拖曳**:投放到其他程式。
+- 系統匣圖示:左鍵顯示截圖;右鍵開啟選單(設定、開機自動啟動、結束)。
+- 設定可調整截圖資料夾(預設 `%USERPROFILE%\Pictures\Screenshots`)、觸發角落、停留時間與熱區大小。
+
+## 免安裝與移除
+單一 `corner-shots.exe`,不需安裝、不需 VC++ Redistributable。所有資料都放在 exe 旁邊的 `data/` 資料夾:
+
+| 路徑 | 內容 |
+|---|---|
+| `data/settings.json` | 設定 |
+| `data/thumbs/` | 縮圖快取(只保留最近 N 張) |
+| `data/webview/` | WebView2 使用者資料 |
+
+不會寫入 `%APPDATA%` / `%LOCALAPPDATA%`。唯一的例外是你**主動開啟**「開機自動啟動」時,會寫入目前使用者的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;關閉該選項會移除。
+
+**移除**:先在系統匣選單取消「開機自動啟動」,結束程式,再刪除 exe 與 `data/` 資料夾即可。
+
+## 系統需求
+- Windows 10 / 11。
+- Microsoft Edge WebView2 執行階段:Windows 11 內建;Windows 10 若缺少,程式啟動時會提示並引導安裝。
+
+## 已知限制
+- 前景是全螢幕程式(遊戲、簡報、全螢幕影片)時不會彈出。
+- 以系統管理員身分執行的視窗上方,可能無法正常觸發。
+
+## 開發
+需要:Rust 工具鏈、Visual Studio 2022 C++ Build Tools(含 Windows SDK)、Node.js 22。
 
 ```
 npm install
 npm run tauri dev
 ```
 
-資料(WebView2、快取、設定)一律放在 exe 旁的 `data/`,不寫入 AppData。
+## 打包
+```
+npm run tauri build -- --no-bundle
+```
+輸出為 `src-tauri/target/release/corner-shots.exe`(前端已內嵌)。
+GitHub Actions(`.github/workflows/build.yml`)會在 Windows 上建置、跑測試、檢查 exe 未依賴 VC++ 執行階段,並上傳成品;推送 `v*` 標籤時自動建立 Release。
