@@ -14,7 +14,7 @@ pub const EVENT_TRIGGERED: &str = "hot-corner-triggered";
 const POLL_INTERVAL: Duration = Duration::from_millis(60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct HotCornerConfig {
     pub corner: Corner,
     /// 熱區邊長(邏輯像素,會依螢幕縮放換算成實體像素)
@@ -74,24 +74,4 @@ pub fn spawn(app: AppHandle, config: SharedConfig, popup: SharedPopup) {
             }
         })
         .expect("無法啟動 hot-corner 執行緒");
-}
-
-#[tauri::command]
-pub fn get_hot_corner_config(state: tauri::State<'_, SharedConfig>) -> HotCornerConfig {
-    state.lock().unwrap().clone()
-}
-
-#[tauri::command]
-pub fn set_hot_corner_config(
-    state: tauri::State<'_, SharedConfig>,
-    config: HotCornerConfig,
-) -> Result<(), String> {
-    if config.edge_px == 0 || config.edge_px > 100 {
-        return Err("edgePx 需介於 1~100".into());
-    }
-    if config.dwell_ms > 5000 {
-        return Err("dwellMs 不可超過 5000".into());
-    }
-    *state.lock().unwrap() = config;
-    Ok(())
 }

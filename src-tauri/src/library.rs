@@ -19,7 +19,7 @@ const PREVIEW_EDGE: u32 = 900;
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct LibrarySettings {
     pub folder: PathBuf,
     /// 只保留最近 N 張
@@ -93,11 +93,11 @@ pub struct Library {
 pub type SharedLibrary = Arc<Library>;
 
 impl Library {
-    pub fn new() -> SharedLibrary {
+    pub fn new(settings: LibrarySettings) -> SharedLibrary {
         let thumbs_dir = paths::data_dir().join("thumbs");
         let _ = fs::create_dir_all(&thumbs_dir);
         Arc::new(Self {
-            settings: Mutex::new(LibrarySettings::default()),
+            settings: Mutex::new(settings),
             index: Mutex::new(HashMap::new()),
             decode_slots: Semaphore::new(2),
             thumbs_dir,
@@ -106,6 +106,10 @@ impl Library {
 
     pub fn settings(&self) -> LibrarySettings {
         self.settings.lock().unwrap().clone()
+    }
+
+    pub fn set_settings(&self, s: LibrarySettings) {
+        *self.settings.lock().unwrap() = s;
     }
 
     pub fn list(&self) -> ListResult {
@@ -297,21 +301,4 @@ pub fn spawn_watcher(app: AppHandle, lib: SharedLibrary) {
 #[tauri::command]
 pub fn list_screenshots(lib: tauri::State<'_, SharedLibrary>) -> ListResult {
     lib.list()
-}
-
-#[tauri::command]
-pub fn get_library_settings(lib: tauri::State<'_, SharedLibrary>) -> LibrarySettings {
-    lib.settings()
-}
-
-#[tauri::command]
-pub fn set_library_settings(
-    lib: tauri::State<'_, SharedLibrary>,
-    settings: LibrarySettings,
-) -> Result<(), String> {
-    if settings.max_items == 0 || settings.max_items > 500 {
-        return Err("maxItems 需介於 1~500".into());
-    }
-    *lib.settings.lock().unwrap() = settings;
-    Ok(())
 }

@@ -81,6 +81,19 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
     });
 }
 
+/// 不是由熱區觸發(系統匣、再次啟動)時,以游標所在螢幕與設定的角落顯示。
+pub fn show_at_cursor(app: &AppHandle, popup: &SharedPopup, config: &SharedConfig) {
+    let Some(info) = cursor_info() else { return };
+    let payload = TriggerPayload {
+        corner: config.lock().unwrap().corner,
+        monitor: info.monitor,
+        work_area: info.work_area,
+        scale: info.scale,
+        cursor: (info.x, info.y),
+    };
+    show(app, popup, &payload);
+}
+
 /// 視窗顯示期間監看游標;離開「視窗 + 熱區 + 兩者之間」的範圍超過寬限時間就收起。
 fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPayload, win: Rect) {
     let config: SharedConfig = app.state::<SharedConfig>().inner().clone();
@@ -88,7 +101,10 @@ fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPaylo
         let cfg = config.lock().unwrap().clone();
         let edge = ((cfg.edge_px as f64 * payload.scale).round() as i32).max(1);
         let zone = corner_zone(payload.monitor, payload.corner, edge);
-        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone);
+        // 範圍 = 視窗 + 熱區 + 觸發當下的游標位置(系統匣點擊時游標在工作列),及其間路徑
+        let (cx, cy) = payload.cursor;
+        let at_cursor = Rect { left: cx - 4, top: cy - 4, right: cx + 5, bottom: cy + 5 };
+        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone).union(at_cursor);
 
         let mut leave = DwellTrigger::new(LEAVE_GRACE);
         loop {
