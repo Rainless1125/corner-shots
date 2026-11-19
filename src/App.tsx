@@ -5,11 +5,20 @@ import { groupByDay } from "./lib/group";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
 import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
 
-type Tab = "shots" | "clips";
+type Tab = "shots" | "clips" | "pins";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "shots", label: "截圖" },
+  { id: "clips", label: "剪貼簿" },
+  { id: "pins", label: "釘選" },
+];
 const TAB_KEY = "corner-shots.tab";
 const loadTab = (): Tab => {
-  try { return localStorage.getItem(TAB_KEY) === "clips" ? "clips" : "shots"; } catch { return "shots"; }
+  try {
+    const t = localStorage.getItem(TAB_KEY);
+    return t === "clips" || t === "pins" ? t : "shots";
+  } catch { return "shots"; }
 };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選" };
 type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry } | null;
 
 interface ShotItem { id: string; path: string; name: string; modifiedMs: number }
@@ -111,12 +120,12 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(loadTab);
   const [clips, setClips] = useState<ClipList | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
   const toastTimer = useRef<number>();
-  const showToast = (msg: string) => {
-    setToast(msg);
+  const showToast = (msg: string, kind: "info" | "error" = "error") => {
+    setToast({ msg, kind });
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   };
 
   const reload = useCallback(() => {
@@ -202,14 +211,21 @@ export default function App() {
     <main className={`panel ${shown ? "is-shown" : ""} ${glass ? "is-glass" : ""}`}>
       <header>
         <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "shots"} className={tab === "shots" ? "on" : ""} onClick={() => switchTab("shots")}>截圖</button>
-          <button role="tab" aria-selected={tab === "clips"} className={tab === "clips" ? "on" : ""} onClick={() => switchTab("clips")}>剪貼簿</button>
+          {TABS.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} onClick={() => switchTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
         </div>
         <span className="count">
-          {tab === "shots" ? (data?.exists ? `${total} 張` : "") : clips ? `${clips.pins.length + clips.items.length} 筆` : ""}
+          {tab === "shots"
+            ? (data?.exists ? `${total} 張` : "")
+            : tab === "clips"
+              ? (clips?.enabled ? `${clips.items.length} 筆` : "")
+              : (clips ? `${clips.pins.length} 筆` : "")}
         </span>
         {tab === "clips" && !!clips?.items.length && (
-          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除剪貼簿歷史(釘選的項目會保留)">
+          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除剪貼簿歷史(「釘選」分頁的內容會保留)">
             {confirmClear ? "確定清除?" : "清除"}
           </button>
         )}
@@ -224,7 +240,7 @@ export default function App() {
         </svg>
         <input
           value={query}
-          placeholder={tab === "shots" ? "搜尋檔名" : "搜尋文字"}
+          placeholder={SEARCH_HINT[tab]}
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => searchFocus(true)}
@@ -249,10 +265,18 @@ export default function App() {
                 </div>
               </section>
             ))
-          : <ClipsView data={clips} query={query} onError={showToast} onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)} />}
+          : (
+            <ClipsView
+              mode={tab === "pins" ? "pins" : "history"}
+              data={clips}
+              query={query}
+              onToast={showToast}
+              onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
+            />
+          )}
       </div>
 
-      <div className={`toast ${toast ? "is-open" : ""}`} role="status">{toast}</div>
+      <div className={`toast ${toast ? "is-open" : ""} ${toast?.kind === "info" ? "is-info" : ""}`} role="status">{toast?.msg}</div>
 
       <div className={`preview ${preview ? "is-open" : ""}`} aria-hidden={!preview}>
         {preview?.kind === "shot" && (

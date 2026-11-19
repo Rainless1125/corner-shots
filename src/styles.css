@@ -175,7 +175,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--chip); }
 .tabs button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--text-dim);
-  background: transparent; border: 0; border-radius: 5px; padding: 3px 11px; cursor: pointer;
+  background: transparent; border: 0; border-radius: 5px; padding: 3px 10px; cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
 .tabs button:hover { color: var(--text); }
@@ -213,13 +213,14 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .clip { padding-right: 60px; }
 .clip.is-pinned { box-shadow: inset 2px 0 0 var(--accent); }
 
-/* 錯誤提示(例如釘選已滿) */
+/* 提示訊息:預設為錯誤(紅),is-info 為一般提示(主題色) */
 .toast {
   position: absolute !important; left: 50%; bottom: 14px; z-index: 20; max-width: calc(100% - 40px);
   padding: 7px 14px; border-radius: 6px; background: rgba(196, 43, 28, 0.92); color: #fff; font-size: 12.5px;
   pointer-events: none; opacity: 0 !important; transform: translate(-50%, 6px) !important;
   transition: opacity 150ms ease, transform 150ms ease !important;
 }
+.toast.is-info { background: var(--accent); color: #fff; }
 .panel.is-shown > .toast.is-open { opacity: 1 !important; transform: translate(-50%, 0) !important; }
 .preview-text {
   margin: 0; max-width: 100%; max-height: calc(100% - 28px); overflow: hidden; box-sizing: border-box;

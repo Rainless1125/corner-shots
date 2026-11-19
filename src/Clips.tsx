@@ -22,7 +22,7 @@ interface ItemProps {
   index: number;
   pinned: boolean;
   onHover: (e: ClipEntry | null) => void;
-  onError: (msg: string) => void;
+  onToast: (msg: string, kind?: "info" | "error") => void;
 }
 
 /** 星形圖示:實心表示已釘選 */
@@ -39,7 +39,7 @@ function Star({ filled }: { filled: boolean }) {
 
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, onHover, onError }: ItemProps) {
+function ClipItem({ entry, index, pinned, onHover, onToast }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -62,14 +62,19 @@ function ClipItem({ entry, index, pinned, onHover, onError }: ItemProps) {
   const remove = (e: React.MouseEvent) => {
     e.stopPropagation();
     cancelHover();
-    invoke("remove_clip", { id: entry.id }).catch((err) => onError(String(err)));
+    invoke("remove_clip", { id: entry.id }).catch((err) => onToast(String(err)));
   };
 
-  // 釘選 / 取消釘選:釘選的項目會存到 data\pins.json
-  const togglePin = (e: React.MouseEvent) => {
+  // 釘選 / 取消釘選:釘選的項目移到「釘選」分頁並存到 data\pins.json;取消後移回剪貼簿分頁
+  const togglePin = async (e: React.MouseEvent) => {
     e.stopPropagation();
     cancelHover();
-    invoke(pinned ? "unpin_clip" : "pin_clip", { id: entry.id }).catch((err) => onError(String(err)));
+    try {
+      await invoke(pinned ? "unpin_clip" : "pin_clip", { id: entry.id });
+      onToast(pinned ? "已取消釘選,移回「剪貼簿」" : "已釘選,移到「釘選」分頁", "info");
+    } catch (err) {
+      onToast(String(err));
+    }
   };
 
   return (
@@ -90,7 +95,7 @@ function ClipItem({ entry, index, pinned, onHover, onError }: ItemProps) {
       <div className="clip-actions">
         <button
           className={`clip-btn pin ${pinned ? "on" : ""}`}
-          title={pinned ? "取消釘選" : "釘選(會保存,重開程式後仍在)"}
+          title={pinned ? "取消釘選(移回剪貼簿)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
           aria-label={pinned ? "取消釘選" : "釘選"}
           aria-pressed={pinned}
           onClick={togglePin}
@@ -104,53 +109,60 @@ function ClipItem({ entry, index, pinned, onHover, onError }: ItemProps) {
 }
 
 interface ViewProps {
+  /** history:剪貼簿分頁(一般歷史,依日期分組);pins:釘選分頁(依釘選先後) */
+  mode: "history" | "pins";
   data: ClipList | null;
   query: string;
   onHover: (e: ClipEntry | null) => void;
-  onError: (msg: string) => void;
+  onToast: (msg: string, kind?: "info" | "error") => void;
 }
 
-export function ClipsView({ data, query, onHover, onError }: ViewProps) {
+export function ClipsView({ mode, data, query, onHover, onToast }: ViewProps) {
   const q = query.trim().toLowerCase();
-  const match = (c: ClipEntry) => !q || c.text.toLowerCase().includes(q);
-
-  const pins = useMemo(() => (data?.pins ?? []).filter(match), [data, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const source = mode === "pins" ? data?.pins : data?.items;
+  const filtered = useMemo(() => (source ?? []).filter((c) => !q || c.text.toLowerCase().includes(q)), [source, q]);
   const groups = useMemo(
-    () => groupByDay((data?.items ?? []).filter(match).map((c) => ({ ...c, modifiedMs: c.copiedMs }))),
-    [data, q], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (mode === "history" ? groupByDay(filtered.map((c) => ({ ...c, modifiedMs: c.copiedMs }))) : []),
+    [mode, filtered],
   );
 
   if (!data) return null;
-  const nothing = data.pins.length === 0 && data.items.length === 0;
+  const item = (c: ClipEntry, i: number) => (
+    <ClipItem key={c.id} entry={c} index={i} pinned={mode === "pins"} onHover={onHover} onToast={onToast} />
+  );
+  const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
+
+  if (mode === "pins") {
+    if (data.pins.length === 0)
+      return (
+        <p className="hint">
+          還沒有釘選的文字。<br />
+          在「剪貼簿」分頁滑過一筆內容,按 ☆ 就能釘選到這裡。<br />
+          釘選的內容會保存下來,重開程式後仍在。
+        </p>
+      );
+    if (filtered.length === 0) return noMatch;
+    return <div className="clip-list">{filtered.map(item)}</div>;
+  }
+
+  if (!data.enabled) return <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字。<br />可在系統匣 → 設定 開啟;「釘選」分頁的內容不受影響。</p>;
+  if (data.items.length === 0)
+    return (
+      <p className="hint">
+        還沒有複製過文字。<br />
+        複製的文字會出現在這裡,只保存在記憶體中,結束程式就會清空。<br />
+        常用的內容可按 ☆ 釘選到「釘選」分頁保存下來。
+      </p>
+    );
+  if (groups.length === 0) return noMatch;
 
   let index = 0;
   return (
     <>
-      {pins.length > 0 && (
-        <section>
-          <h2>釘選</h2>
-          <div className="clip-list">
-            {pins.map((c) => <ClipItem key={c.id} entry={c} index={index++} pinned onHover={onHover} onError={onError} />)}
-          </div>
-        </section>
-      )}
-
-      {!data.enabled && <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字;釘選的項目仍可使用。<br />可在系統匣 → 設定 開啟。</p>}
-      {data.enabled && nothing && (
-        <p className="hint">
-          還沒有複製過文字。<br />
-          複製的文字會出現在這裡,只保存在記憶體中,結束程式就會清空。<br />
-          按 ☆ 釘選常用的內容,釘選的會保存下來。
-        </p>
-      )}
-      {!nothing && q && pins.length === 0 && groups.length === 0 && <p className="hint">沒有符合「{query}」的內容</p>}
-
       {groups.map((g) => (
         <section key={g.key}>
           <h2>{g.label}</h2>
-          <div className="clip-list">
-            {g.items.map((c) => <ClipItem key={c.id} entry={c} index={index++} pinned={false} onHover={onHover} onError={onError} />)}
-          </div>
+          <div className="clip-list">{g.items.map((c) => item(c, index++))}</div>
         </section>
       ))}
     </>
