@@ -175,7 +175,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--chip); }
 .tabs button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--text-dim);
-  background: transparent; border: 0; border-radius: 5px; padding: 3px 11px; cursor: pointer;
+  background: transparent; border: 0; border-radius: 5px; padding: 3px 10px; cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
 .tabs button:hover { color: var(--text); }
@@ -200,13 +200,28 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .clip-meta { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; color: var(--text-dim); }
-.clip-del {
-  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0;
+.clip-actions { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; }
+.clip-btn {
+  display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: 4px; background: transparent; color: var(--text-dim);
-  font-size: 16px; line-height: 22px; cursor: pointer; opacity: 0; transition: opacity 120ms, background 120ms;
+  font-size: 16px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity 120ms, background 120ms, color 120ms;
 }
-.clip:hover .clip-del { opacity: 1; }
-.clip-del:hover { background: var(--chip-hover); color: var(--text); }
+.clip:hover .clip-btn { opacity: 1; }
+.clip-btn:hover { background: var(--chip-hover); color: var(--text); }
+/* 已釘選:星號一直顯示並用主題色 */
+.clip-btn.pin.on { opacity: 1; color: var(--accent); }
+.clip { padding-right: 60px; }
+.clip.is-pinned { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* 提示訊息:預設為錯誤(紅),is-info 為一般提示(主題色) */
+.toast {
+  position: absolute !important; left: 50%; bottom: 14px; z-index: 20; max-width: calc(100% - 40px);
+  padding: 7px 14px; border-radius: 6px; background: rgba(196, 43, 28, 0.92); color: #fff; font-size: 12.5px;
+  pointer-events: none; opacity: 0 !important; transform: translate(-50%, 6px) !important;
+  transition: opacity 150ms ease, transform 150ms ease !important;
+}
+.toast.is-info { background: var(--accent); color: #fff; }
+.panel.is-shown > .toast.is-open { opacity: 1 !important; transform: translate(-50%, 0) !important; }
 .preview-text {
   margin: 0; max-width: 100%; max-height: calc(100% - 28px); overflow: hidden; box-sizing: border-box;
   padding: 12px 14px; border-radius: 6px; background: var(--fallback-bg); box-shadow: 0 10px 30px var(--shadow);

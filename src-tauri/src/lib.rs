@@ -63,7 +63,9 @@ pub fn run() {
             clipboard::list_clipboard,
             clipboard::copy_clip,
             clipboard::remove_clip,
-            clipboard::clear_clips
+            clipboard::clear_clips,
+            clipboard::pin_clip,
+            clipboard::unpin_clip
         ])
         .setup(move |app| {
             popup::setup_window(app.handle());

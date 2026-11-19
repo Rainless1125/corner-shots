@@ -1,6 +1,9 @@
 //! 剪貼簿文字歷史:背景監看、只存在記憶體、點選後放回剪貼簿。
+//! 使用者主動釘選的項目例外:會存到 data/pins.json,重開程式後仍保留。
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -8,7 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::cliplogic::{self, ClipEntry};
+use crate::cliplogic::{self, ClipEntry, PinError};
+use crate::paths;
 use crate::platform;
 
 pub const EVENT_CHANGED: &str = "clipboard-changed";
@@ -30,7 +34,21 @@ impl Default for ClipboardSettings {
 pub struct ClipHistory {
     settings: Mutex<ClipboardSettings>,
     entries: Mutex<Vec<ClipEntry>>,
+    /// 釘選的項目:依釘選先後排列,存到 data/pins.json
+    pins: Mutex<Vec<ClipEntry>>,
     next_id: AtomicU64,
+}
+
+/// pins.json 的格式:只存文字與釘選時間(id 每次啟動重新配發)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PinRecord {
+    text: String,
+    pinned_ms: u64,
+}
+
+fn pins_file() -> PathBuf {
+    paths::data_dir().join("pins.json")
 }
 
 pub type SharedClips = Arc<ClipHistory>;
@@ -38,6 +56,7 @@ pub type SharedClips = Arc<ClipHistory>;
 #[derive(Debug, Serialize)]
 pub struct ClipList {
     pub enabled: bool,
+    pub pins: Vec<ClipEntry>,
     pub items: Vec<ClipEntry>,
 }
 
@@ -47,14 +66,60 @@ fn now_ms() -> u64 {
 
 impl ClipHistory {
     pub fn new(settings: ClipboardSettings) -> SharedClips {
-        Arc::new(Self { settings: Mutex::new(settings), entries: Mutex::new(Vec::new()), next_id: AtomicU64::new(1) })
+        let me = Arc::new(Self {
+            settings: Mutex::new(settings),
+            entries: Mutex::new(Vec::new()),
+            pins: Mutex::new(Vec::new()),
+            next_id: AtomicU64::new(1),
+        });
+        me.load_pins();
+        me
+    }
+
+    fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// 讀取 pins.json;檔案不存在就是空的,損毀時改名保留為 .bad 並從空清單開始。
+    fn load_pins(&self) {
+        let path = pins_file();
+        let Ok(text) = fs::read_to_string(&path) else { return };
+        match serde_json::from_str::<Vec<PinRecord>>(&text) {
+            Ok(records) => {
+                let mut pins = self.pins.lock().unwrap();
+                for r in records.into_iter().take(cliplogic::MAX_PINS) {
+                    if cliplogic::should_record(&r.text) && !pins.iter().any(|p| p.text == r.text) {
+                        pins.push(ClipEntry { id: self.next_id(), text: r.text, copied_ms: r.pinned_ms });
+                    }
+                }
+            }
+            Err(_) => {
+                let _ = fs::rename(&path, path.with_extension("json.bad"));
+            }
+        }
+    }
+
+    /// 先寫暫存檔再取代,避免寫到一半造成檔案損毀。
+    fn save_pins(&self) -> Result<(), String> {
+        let records: Vec<PinRecord> = self
+            .pins
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| PinRecord { text: p.text.clone(), pinned_ms: p.copied_ms })
+            .collect();
+        let path = pins_file();
+        let tmp = path.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
+        fs::write(&tmp, text).map_err(|e| format!("無法儲存釘選:{e}"))?;
+        fs::rename(&tmp, &path).map_err(|e| format!("無法儲存釘選:{e}"))
     }
 
     pub fn settings(&self) -> ClipboardSettings {
         self.settings.lock().unwrap().clone()
     }
 
-    /// 套用新設定;關閉時一併清空歷史,上限變小時立即裁切。
+    /// 套用新設定;關閉時一併清空一般歷史(釘選保留),上限變小時立即裁切。
     pub fn set_settings(&self, s: ClipboardSettings) {
         {
             let mut e = self.entries.lock().unwrap();
@@ -69,12 +134,17 @@ impl ClipHistory {
 
     fn push(&self, text: String) -> bool {
         let max = self.settings().max_items;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        cliplogic::push(&mut self.entries.lock().unwrap(), text, id, now_ms(), max)
+        let id = self.next_id();
+        // 鎖定順序一律「歷史 → 釘選」,與 pin_clip / unpin_clip / find 一致,避免死結
+        let mut entries = self.entries.lock().unwrap();
+        let pins = self.pins.lock().unwrap();
+        cliplogic::push(&mut entries, &pins, text, id, now_ms(), max)
     }
 
+    /// 在一般歷史與釘選中找文字
     fn find(&self, id: u64) -> Option<String> {
-        self.entries.lock().unwrap().iter().find(|e| e.id == id).map(|e| e.text.clone())
+        let in_list = |l: &Vec<ClipEntry>| l.iter().find(|e| e.id == id).map(|e| e.text.clone());
+        in_list(&self.entries.lock().unwrap()).or_else(|| in_list(&self.pins.lock().unwrap()))
     }
 }
 
@@ -112,7 +182,10 @@ pub fn spawn_watcher(app: AppHandle, clips: SharedClips) {
 
 #[tauri::command]
 pub fn list_clipboard(clips: State<'_, SharedClips>) -> ClipList {
-    ClipList { enabled: clips.settings().enabled, items: clips.entries.lock().unwrap().clone() }
+    // 分開取得、各自立即釋放,不同時持有兩個鎖
+    let items = clips.entries.lock().unwrap().clone();
+    let pins = clips.pins.lock().unwrap().clone();
+    ClipList { enabled: clips.settings().enabled, pins, items }
 }
 
 /// 把歷史中的一筆放回剪貼簿。收起視窗由前端在顯示回饋後處理,與點選截圖的行為一致。
@@ -122,14 +195,54 @@ pub fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
     crate::actions::with_clipboard(|c| c.set_text(text.clone()))
 }
 
+/// 刪除一筆(一般歷史或釘選皆可;刪除釘選會同步更新 pins.json)。
 #[tauri::command]
-pub fn remove_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) {
+pub fn remove_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
     clips.entries.lock().unwrap().retain(|e| e.id != id);
+    let was_pinned = {
+        let mut pins = clips.pins.lock().unwrap();
+        let before = pins.len();
+        pins.retain(|e| e.id != id);
+        pins.len() != before
+    };
     let _ = app.emit(EVENT_CHANGED, ());
+    if was_pinned {
+        clips.save_pins()?;
+    }
+    Ok(())
 }
 
+/// 清除一般歷史;釘選的項目不受影響。
 #[tauri::command]
 pub fn clear_clips(app: AppHandle, clips: State<'_, SharedClips>) {
     clips.entries.lock().unwrap().clear();
     let _ = app.emit(EVENT_CHANGED, ());
+}
+
+#[tauri::command]
+pub fn pin_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
+    {
+        let mut entries = clips.entries.lock().unwrap();
+        let mut pins = clips.pins.lock().unwrap();
+        cliplogic::pin(&mut entries, &mut pins, id, now_ms()).map_err(|e| match e {
+            PinError::Full => format!("釘選最多 {} 筆", cliplogic::MAX_PINS),
+            PinError::NotFound => "找不到這筆內容".to_string(),
+        })?;
+    }
+    let _ = app.emit(EVENT_CHANGED, ());
+    clips.save_pins()
+}
+
+#[tauri::command]
+pub fn unpin_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
+    {
+        // 剪貼簿記錄關閉時,取消釘選的內容不放回歷史(上限視為 0)
+        let s = clips.settings();
+        let max = if s.enabled { s.max_items } else { 0 };
+        let mut entries = clips.entries.lock().unwrap();
+        let mut pins = clips.pins.lock().unwrap();
+        cliplogic::unpin(&mut entries, &mut pins, id, now_ms(), max).map_err(|_| "找不到這筆內容".to_string())?;
+    }
+    let _ = app.emit(EVENT_CHANGED, ());
+    clips.save_pins()
 }
