@@ -3,6 +3,11 @@
 游標停在螢幕角落(預設右下角)時,彈出毛玻璃視窗,顯示截圖資料夾的縮圖。
 點擊縮圖複製圖片,也可以像檔案總管一樣把縮圖拖曳到其他程式。
 
+## 下載
+到 [Releases](https://github.com/Rainless1125/corner-shots/releases) 下載最新版本,兩種格式內容相同:
+- `corner-shots.exe`:直接執行。
+- `corner-shots-vX.Y.Z-windows.zip`:無法直接下載 exe 的環境可改下載 zip,解壓縮後執行。
+
 ## 使用
 - 把游標移到螢幕右下角並停留約 0.25 秒,視窗就會彈出。
 - **點擊**縮圖:複製原圖到剪貼簿。**Shift+點擊**:複製檔案路徑。**拖曳**:投放到其他程式。
@@ -46,4 +51,4 @@ npm run tauri dev
 npm run tauri build -- --no-bundle
 ```
 輸出為 `src-tauri/target/release/corner-shots.exe`(前端已內嵌)。
-GitHub Actions(`.github/workflows/build.yml`)會在 Windows 上建置、跑測試、檢查 exe 未依賴 VC++ 執行階段,並上傳成品;推送 `v*` 標籤時自動建立 Release。
+GitHub Actions(`.github/workflows/build.yml`)會在 PR、`main` 與 `v*` 標籤時於 Windows 上建置、跑測試、檢查 exe 未依賴 VC++ 執行階段,並上傳成品;推送 `v*` 標籤時自動建立 Release,附上 exe 與 zip。
