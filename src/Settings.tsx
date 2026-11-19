@@ -128,7 +128,7 @@ export default function Settings() {
         <label className="switch-row">
           <span>
             記錄複製的文字
-            <small>只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。</small>
+            <small>只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。釘選(☆)的項目會另外保存到 data\pins.json,不受關閉或清除影響。</small>
           </span>
           <input
             type="checkbox" role="switch" checked={data.clipboard.enabled}

@@ -111,6 +111,13 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(loadTab);
   const [clips, setClips] = useState<ClipList | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number>();
+  const showToast = (msg: string) => {
+    setToast(msg);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+  };
 
   const reload = useCallback(() => {
     invoke<ListResult>("list_screenshots").then(setData).catch(() => setData(null));
@@ -199,10 +206,10 @@ export default function App() {
           <button role="tab" aria-selected={tab === "clips"} className={tab === "clips" ? "on" : ""} onClick={() => switchTab("clips")}>剪貼簿</button>
         </div>
         <span className="count">
-          {tab === "shots" ? (data?.exists ? `${total} 張` : "") : clips?.enabled ? `${clips.items.length} 筆` : ""}
+          {tab === "shots" ? (data?.exists ? `${total} 張` : "") : clips ? `${clips.pins.length + clips.items.length} 筆` : ""}
         </span>
         {tab === "clips" && !!clips?.items.length && (
-          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除所有剪貼簿歷史">
+          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除剪貼簿歷史(釘選的項目會保留)">
             {confirmClear ? "確定清除?" : "清除"}
           </button>
         )}
@@ -242,8 +249,10 @@ export default function App() {
                 </div>
               </section>
             ))
-          : <ClipsView data={clips} query={query} onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)} />}
+          : <ClipsView data={clips} query={query} onError={showToast} onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)} />}
       </div>
+
+      <div className={`toast ${toast ? "is-open" : ""}`} role="status">{toast}</div>
 
       <div className={`preview ${preview ? "is-open" : ""}`} aria-hidden={!preview}>
         {preview?.kind === "shot" && (
