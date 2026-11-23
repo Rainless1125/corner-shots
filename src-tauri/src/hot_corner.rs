@@ -69,7 +69,7 @@ pub fn spawn(app: AppHandle, config: SharedConfig, popup: SharedPopup) {
                             cursor: (info.x, info.y),
                         };
                     let _ = app.emit(EVENT_TRIGGERED, payload.clone());
-                    popup::show(&app, &popup, &payload);
+                    popup::show(&app, &popup, &payload, popup::ShowSource::HotCorner);
                 }
             }
         })

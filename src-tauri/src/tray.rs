@@ -51,7 +51,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show_popup(tray.app_handle());
+                toggle_popup(tray.app_handle()); // 左鍵:開著就關、關著就開
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -59,6 +59,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
     Ok(())
+}
+
+/// 快捷鍵與系統匣左鍵:切換顯示。
+pub fn toggle_popup(app: &AppHandle) {
+    let popup_state: SharedPopup = app.state::<SharedPopup>().inner().clone();
+    let cfg: SharedConfig = app.state::<SharedConfig>().inner().clone();
+    popup::toggle_at_cursor(app, &popup_state, &cfg);
 }
 
 pub fn show_popup(app: &AppHandle) {

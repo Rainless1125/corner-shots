@@ -37,10 +37,14 @@ const PREVIEW_DELAY = 450;
 interface ThumbProps {
   item: ShotItem;
   index: number;
+  /** 複製後是否自動收起視窗(「滑鼠移開即關」模式) */
+  autoClose: boolean;
   onHover: (item: ShotItem | null) => void;
 }
 
-function Thumb({ item, index, onHover }: ThumbProps) {
+type CloseMode = "leave" | "button";
+
+function Thumb({ item, index, autoClose, onHover }: ThumbProps) {
   const [attempt, setAttempt] = useState(0);
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const down = useRef<{ x: number; y: number } | null>(null);
@@ -63,7 +67,8 @@ function Thumb({ item, index, onHover }: ThumbProps) {
     try {
       await invoke(asPath ? "copy_path" : "copy_image", { id: item.id });
       flash(asPath ? "path" : "image");
-      if (!asPath) window.setTimeout(() => invoke("hide_popup"), 700);
+      // 「按 × 關閉」模式不自動收起,方便連續複製
+      if (!asPath && autoClose) window.setTimeout(() => invoke("hide_popup"), 700);
     } catch {
       flash("error");
     }
@@ -118,6 +123,7 @@ export default function App() {
   glassRef.current = glass;
   const [preview, setPreview] = useState<Preview>(null);
   const [tab, setTab] = useState<Tab>(loadTab);
+  const [closeMode, setCloseMode] = useState<CloseMode>("leave");
   const [clips, setClips] = useState<ClipList | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
@@ -171,8 +177,9 @@ export default function App() {
   useEffect(() => {
     let hideTimer: number | undefined;
     const subs = [
-      listen("popup-shown", () => {
+      listen<{ closeMode?: CloseMode }>("popup-shown", (e) => {
         clearTimeout(hideTimer);
+        setCloseMode(e.payload?.closeMode === "button" ? "button" : "leave");
         // 啟動時視窗尚未顯示過,套用毛玻璃可能失敗;彈出時若仍不可用就重試
         if (!glassRef.current) {
           invoke<boolean>("set_vibrancy", { dark: resolveDark(theme) }).then(setGlass).catch(() => {});
@@ -232,6 +239,13 @@ export default function App() {
         <button className="theme-btn" onClick={() => setTheme(NEXT_THEME[theme])} title="切換主題">
           {THEME_LABEL[theme]}
         </button>
+        {closeMode === "button" && (
+          <button className="close-btn" onClick={() => invoke("hide_popup")} title="關閉" aria-label="關閉">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
       </header>
       <label className="search">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -260,7 +274,7 @@ export default function App() {
                 <h2>{g.label}</h2>
                 <div className="grid">
                   {g.items.map((it) => (
-                    <Thumb key={it.id} item={it} index={index++} onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)} />
+                    <Thumb key={it.id} item={it} index={index++} autoClose={closeMode === "leave"} onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)} />
                   ))}
                 </div>
               </section>
@@ -270,6 +284,7 @@ export default function App() {
               mode={tab === "pins" ? "pins" : "history"}
               data={clips}
               query={query}
+              autoClose={closeMode === "leave"}
               onToast={showToast}
               onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
             />

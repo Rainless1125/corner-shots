@@ -29,6 +29,26 @@ pub fn validate_clip_max(max_items: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// 快捷鍵格式:「修飾鍵+…+按鍵」,例如 `Ctrl+Alt+Space`。
+/// 必須包含 Ctrl、Alt 或 Win(Super) 其中之一,避免搶走一般打字(例如單獨的 A 或 Shift+A);
+/// 只能有一個主要按鍵,且必須放在最後。
+pub fn validate_hotkey(keys: &str) -> Result<(), String> {
+    let tokens: Vec<&str> = keys.split('+').map(|t| t.trim()).collect();
+    if tokens.iter().any(|t| t.is_empty()) {
+        return Err("快捷鍵格式錯誤".into());
+    }
+    let is_mod = |t: &str| matches!(t.to_ascii_uppercase().as_str(), "CTRL" | "CONTROL" | "ALT" | "OPTION" | "SHIFT" | "SUPER" | "WIN" | "CMD" | "COMMAND");
+    let (mods, keys_only): (Vec<&str>, Vec<&str>) = tokens.iter().partition(|t| is_mod(t));
+    if keys_only.len() != 1 || is_mod(tokens[tokens.len() - 1]) {
+        return Err("快捷鍵需要「修飾鍵 + 一個按鍵」,例如 Ctrl+Alt+Space".into());
+    }
+    let strong = mods.iter().any(|m| !m.eq_ignore_ascii_case("SHIFT"));
+    if !strong {
+        return Err("快捷鍵至少要包含 Ctrl、Alt 或 Win 其中一個".into());
+    }
+    Ok(())
+}
+
 /// 開機自啟動的登錄檔值:路徑加引號,避免含空白的路徑被誤解析。
 pub fn run_value(exe: &str) -> String {
     format!("\"{exe}\"")
@@ -59,6 +79,19 @@ mod tests {
         assert!(validate_clip_max(50).is_ok());
         assert!(validate_clip_max(0).is_err());
         assert!(validate_clip_max(501).is_err());
+    }
+
+    #[test]
+    fn hotkey_rules() {
+        assert!(validate_hotkey("Ctrl+Alt+Space").is_ok());
+        assert!(validate_hotkey("Super+Shift+KeyS").is_ok());
+        assert!(validate_hotkey("Alt+F1").is_ok());
+        assert!(validate_hotkey("Space").is_err()); // 沒有修飾鍵
+        assert!(validate_hotkey("Shift+KeyA").is_err()); // 只有 Shift 會搶走打大寫
+        assert!(validate_hotkey("Ctrl+Alt").is_err()); // 沒有主要按鍵
+        assert!(validate_hotkey("Ctrl+KeyA+KeyB").is_err()); // 兩個主要按鍵
+        assert!(validate_hotkey("KeyA+Ctrl").is_err()); // 主要按鍵不在最後
+        assert!(validate_hotkey("Ctrl++Space").is_err());
     }
 
     #[test]

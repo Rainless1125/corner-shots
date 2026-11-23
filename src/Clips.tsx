@@ -21,6 +21,8 @@ interface ItemProps {
   entry: ClipEntry;
   index: number;
   pinned: boolean;
+  /** 複製後是否自動收起視窗(「滑鼠移開即關」模式) */
+  autoClose: boolean;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
 }
@@ -39,7 +41,7 @@ function Star({ filled }: { filled: boolean }) {
 
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, onHover, onToast }: ItemProps) {
+function ClipItem({ entry, index, pinned, autoClose, onHover, onToast }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -52,7 +54,8 @@ function ClipItem({ entry, index, pinned, onHover, onToast }: ItemProps) {
     try {
       await invoke("copy_clip", { id: entry.id });
       setFeedback("copied");
-      window.setTimeout(() => invoke("hide_popup"), 700);
+      // 「按 × 關閉」模式不自動收起,方便連續複製
+      if (autoClose) window.setTimeout(() => invoke("hide_popup"), 700);
     } catch {
       setFeedback("error");
     }
@@ -113,11 +116,12 @@ interface ViewProps {
   mode: "history" | "pins";
   data: ClipList | null;
   query: string;
+  autoClose: boolean;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
 }
 
-export function ClipsView({ mode, data, query, onHover, onToast }: ViewProps) {
+export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: ViewProps) {
   const q = query.trim().toLowerCase();
   const source = mode === "pins" ? data?.pins : data?.items;
   const filtered = useMemo(() => (source ?? []).filter((c) => !q || c.text.toLowerCase().includes(q)), [source, q]);
@@ -128,7 +132,7 @@ export function ClipsView({ mode, data, query, onHover, onToast }: ViewProps) {
 
   if (!data) return null;
   const item = (c: ClipEntry, i: number) => (
-    <ClipItem key={c.id} entry={c} index={i} pinned={mode === "pins"} onHover={onHover} onToast={onToast} />
+    <ClipItem key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onHover={onHover} onToast={onToast} />
   );
   const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
 
