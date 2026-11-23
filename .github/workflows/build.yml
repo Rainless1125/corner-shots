@@ -25,6 +25,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 放在第一步,打錯時幾秒內就失敗,不用等完整建置:
+      # 每次建置都檢查三個檔案的版本號一致;推送 v* 標籤時再檢查標籤與版本號一致
+      - name: 檢查標籤與版本號
+        shell: pwsh
+        run: |
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($ver -ne $cargo -or $ver -ne $conf) {
+            throw "版本號不一致:package.json=$ver、Cargo.toml=$cargo、tauri.conf.json=$conf"
+          }
+          if ("${{ github.ref }}".StartsWith("refs/tags/v") -and "${{ github.ref_name }}" -ne "v$ver") {
+            throw "標籤 ${{ github.ref_name }} 與版本號 v$ver 不一致:請先合併更新版本號的 PR,再於新的提交上打標籤"
+          }
+          Write-Host "OK: 版本號 $ver(${{ github.ref_name }})"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -84,11 +100,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 標籤必須與 package.json 的版本號一致,避免發佈出版本號錯誤的 exe
-          $expected = "v${{ steps.pack.outputs.version }}"
-          if ("${{ github.ref_name }}" -ne $expected) {
-            throw "標籤 ${{ github.ref_name }} 與版本號 $expected 不一致:請先更新 package.json、Cargo.toml、tauri.conf.json 的版本號"
-          }
+          # 標籤與版本號已在第一步檢查過
           # 同時附上 exe 與 zip:有些環境無法直接下載 exe,zip 可作為替代
           gh release create "${{ github.ref_name }}" "src-tauri/target/release/corner-shots.exe" "${{ steps.pack.outputs.zip }}" `
             --title "${{ github.ref_name }}" --generate-notes
