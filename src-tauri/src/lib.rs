@@ -4,6 +4,7 @@ mod autostart;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
+mod filelogic;
 mod hot_corner;
 mod hotkey;
 mod library;
@@ -61,6 +62,7 @@ pub fn run() {
             actions::copy_image,
             actions::copy_path,
             actions::start_drag,
+            actions::start_drag_files,
             settings::get_settings,
             settings::save_settings,
             settings::set_autostart,
@@ -71,6 +73,10 @@ pub fn run() {
             clipboard::clear_clips,
             clipboard::pin_clip,
             clipboard::unpin_clip,
+            clipboard::list_files,
+            clipboard::copy_files,
+            clipboard::remove_file_entry,
+            clipboard::clear_files,
             hotkey::suspend_hotkey,
             hotkey::resume_hotkey
         ])

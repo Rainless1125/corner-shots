@@ -179,8 +179,8 @@ export default function Settings() {
         <h2>剪貼簿歷史</h2>
         <label className="switch-row">
           <span>
-            記錄複製的文字
-            <small>只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。按 ☆ 釘選的內容會移到「釘選」分頁並保存到 data\pins.json,不受關閉或清除影響。</small>
+            記錄剪貼簿(文字與檔案)
+            <small>在檔案總管複製(Ctrl+C)的檔案會記錄在「檔案」分頁。一般歷史與檔案清單只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。按 ☆ 釘選的內容會移到「釘選」分頁並保存到 data\pins.json,不受關閉或清除影響。</small>
           </span>
           <input
             type="checkbox" role="switch" checked={data.clipboard.enabled}
@@ -188,7 +188,7 @@ export default function Settings() {
           />
         </label>
         <label className="field">
-          <span>保留最近筆數</span>
+          <span>保留最近筆數(文字、檔案各自計算)</span>
           <input
             type="number" min={1} max={500} className="num" disabled={!data.clipboard.enabled}
             value={data.clipboard.maxItems}

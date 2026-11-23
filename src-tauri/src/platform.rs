@@ -234,9 +234,11 @@ pub fn fullscreen_app_active() -> bool {
 pub enum ClipRead {
     /// 剪貼簿正被其他程式開著,稍後再試
     Busy,
-    /// 不是文字、太大,或來源要求不要記錄(密碼管理器等)
+    /// 不是文字或檔案、太大,或來源要求不要記錄(密碼管理器等)
     Skip,
     Text(String),
+    /// 在檔案總管複製的檔案/資料夾(CF_HDROP)
+    Files(Vec<String>),
 }
 
 #[cfg(windows)]
@@ -254,17 +256,19 @@ pub fn clipboard_sequence() -> u32 {
     0
 }
 
-/// 讀取剪貼簿文字。遵守 Windows 剪貼簿歷史的慣例標記:
+/// 讀取剪貼簿的檔案清單或文字(檔案優先)。遵守 Windows 剪貼簿歷史的慣例標記:
 /// - ExcludeClipboardContentFromMonitorProcessing / Clipboard Viewer Ignore:不得記錄
 /// - CanIncludeInClipboardHistory 值為 0:不得記錄
 /// 密碼管理器(Bitwarden、1Password、KeePass 等)會設定這些標記。
 #[cfg(windows)]
-pub fn read_clipboard_text() -> ClipRead {
+pub fn read_clipboard() -> ClipRead {
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
     const CF_UNICODETEXT: u32 = 13;
+    const CF_HDROP: u32 = 15;
 
     unsafe {
         let exclude = RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr());
@@ -272,8 +276,11 @@ pub fn read_clipboard_text() -> ClipRead {
         let history = RegisterClipboardFormatW(wide("CanIncludeInClipboardHistory").as_ptr());
         if (exclude != 0 && IsClipboardFormatAvailable(exclude) != 0)
             || (ignore != 0 && IsClipboardFormatAvailable(ignore) != 0)
-            || IsClipboardFormatAvailable(CF_UNICODETEXT) == 0
         {
+            return ClipRead::Skip;
+        }
+        let has_files = IsClipboardFormatAvailable(CF_HDROP) != 0;
+        if !has_files && IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
             return ClipRead::Skip;
         }
         if OpenClipboard(std::ptr::null_mut()) == 0 {
@@ -294,7 +301,22 @@ pub fn read_clipboard_text() -> ClipRead {
                 }
             }
         }
-        if allowed {
+        if allowed && has_files {
+            let h = GetClipboardData(CF_HDROP);
+            if !h.is_null() {
+                let count = DragQueryFileW(h as _, u32::MAX, std::ptr::null_mut(), 0);
+                let mut files = Vec::with_capacity(count as usize);
+                for i in 0..count {
+                    let len = DragQueryFileW(h as _, i, std::ptr::null_mut(), 0);
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let got = DragQueryFileW(h as _, i, buf.as_mut_ptr(), len + 1);
+                    files.push(String::from_utf16_lossy(&buf[..got as usize]));
+                }
+                if !files.is_empty() {
+                    result = ClipRead::Files(files);
+                }
+            }
+        } else if allowed {
             let h = GetClipboardData(CF_UNICODETEXT);
             if !h.is_null() {
                 let size = GlobalSize(h as _);
@@ -320,6 +342,102 @@ pub fn read_clipboard_text() -> ClipRead {
 }
 
 #[cfg(not(windows))]
-pub fn read_clipboard_text() -> ClipRead {
+pub fn read_clipboard() -> ClipRead {
     ClipRead::Skip
+}
+
+/// 把多個檔案/資料夾放到剪貼簿(CF_HDROP),之後在檔案總管按 Ctrl+V 即可一次貼上。
+/// 同時設定 Preferred DropEffect = 複製,確保貼上是複製而不是搬移(即使原本是用 Ctrl+X)。
+/// `owner`:剪貼簿擁有者視窗(以 NULL 開啟剪貼簿時 SetClipboardData 可能失敗)。
+#[cfg(windows)]
+pub fn set_clipboard_files(owner: windows_sys::Win32::Foundation::HWND, paths: &[String]) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{GlobalFree, POINT};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
+    use windows_sys::Win32::UI::Shell::DROPFILES;
+    const CF_HDROP: u32 = 15;
+    const DROPEFFECT_COPY: u32 = 1;
+
+    if paths.is_empty() {
+        return Err("沒有可複製的檔案".into());
+    }
+    // 路徑清單:每個以 NUL 結尾,最後再多一個 NUL
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        wide.extend(p.encode_utf16());
+        wide.push(0);
+    }
+    wide.push(0);
+
+    unsafe {
+        let header = std::mem::size_of::<DROPFILES>();
+        let hdrop = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, header + wide.len() * 2);
+        if hdrop.is_null() {
+            return Err("記憶體不足".into());
+        }
+        let base = GlobalLock(hdrop) as *mut u8;
+        if base.is_null() {
+            GlobalFree(hdrop);
+            return Err("記憶體不足".into());
+        }
+        let df = base as *mut DROPFILES;
+        (*df).pFiles = header as u32;
+        (*df).pt = POINT { x: 0, y: 0 };
+        (*df).fNC = 0;
+        (*df).fWide = 1;
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, base.add(header), wide.len() * 2);
+        GlobalUnlock(hdrop);
+
+        let effect = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+        if !effect.is_null() {
+            let p = GlobalLock(effect) as *mut u32;
+            if !p.is_null() {
+                *p = DROPEFFECT_COPY;
+                GlobalUnlock(effect);
+            }
+        }
+
+        // 剪貼簿可能被其他程式短暫占用:重試幾次
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(owner) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        if !opened {
+            GlobalFree(hdrop);
+            if !effect.is_null() {
+                GlobalFree(effect);
+            }
+            return Err("剪貼簿被其他程式占用,請再試一次".into());
+        }
+        EmptyClipboard();
+        // 成功後記憶體歸系統所有,不能再釋放;失敗才自行釋放
+        let ok = !SetClipboardData(CF_HDROP, hdrop as _).is_null();
+        if !ok {
+            GlobalFree(hdrop);
+        }
+        if !effect.is_null() {
+            let fmt = RegisterClipboardFormatW(wide_str("Preferred DropEffect").as_ptr());
+            if fmt == 0 || SetClipboardData(fmt, effect as _).is_null() {
+                GlobalFree(effect);
+            }
+        }
+        CloseClipboard();
+        if ok { Ok(()) } else { Err("無法寫入剪貼簿".into()) }
+    }
+}
+
+#[cfg(windows)]
+fn wide_str(s: &str) -> Vec<u16> {
+    wide(s)
+}
+
+#[cfg(not(windows))]
+pub fn set_clipboard_files(_owner: isize, _paths: &[String]) -> Result<(), String> {
+    Err("目前平台不支援".into())
 }

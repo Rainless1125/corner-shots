@@ -4,21 +4,35 @@ import { listen } from "@tauri-apps/api/event";
 import { groupByDay } from "./lib/group";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
 import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
+import { FilesView, type FileItem } from "./Files";
 
-type Tab = "shots" | "clips" | "pins";
+type Tab = "shots" | "clips" | "pins" | "files";
 const TABS: { id: Tab; label: string }[] = [
   { id: "shots", label: "截圖" },
   { id: "clips", label: "剪貼簿" },
   { id: "pins", label: "釘選" },
+  { id: "files", label: "檔案" },
 ];
 const TAB_KEY = "corner-shots.tab";
 const loadTab = (): Tab => {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return t === "clips" || t === "pins" ? t : "shots";
+    return t === "clips" || t === "pins" || t === "files" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾" };
+
+/** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
+function ThemeIcon({ theme }: { theme: Theme }) {
+  const p = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const };
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      {theme === "auto" && (<><circle cx="8" cy="8" r="5.5" {...p} /><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" /></>)}
+      {theme === "dark" && <path d="M13 9.6A5.5 5.5 0 1 1 6.4 3a4.5 4.5 0 0 0 6.6 6.6z" {...p} />}
+      {theme === "light" && (<><circle cx="8" cy="8" r="2.8" {...p} /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" {...p} /></>)}
+    </svg>
+  );
+}
 type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry } | null;
 
 interface ShotItem { id: string; path: string; name: string; modifiedMs: number }
@@ -137,8 +151,10 @@ export default function App() {
   const reload = useCallback(() => {
     invoke<ListResult>("list_screenshots").then(setData).catch(() => setData(null));
   }, []);
+  const [files, setFiles] = useState<FileItem[] | null>(null);
   const reloadClips = useCallback(() => {
     invoke<ClipList>("list_clipboard").then(setClips).catch(() => setClips(null));
+    invoke<FileItem[]>("list_files").then(setFiles).catch(() => setFiles(null));
   }, []);
 
   const switchTab = (t: Tab) => {
@@ -156,7 +172,7 @@ export default function App() {
       return;
     }
     setConfirmClear(false);
-    invoke("clear_clips");
+    invoke(tab === "files" ? "clear_files" : "clear_clips");
   };
 
   // 主題:套用到 <html>,並同步毛玻璃染色
@@ -192,7 +208,7 @@ export default function App() {
         setShown(false);
         setPreview(null);
         setConfirmClear(false);
-        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setQuery(""); }, 300);
+        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
       listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
@@ -229,15 +245,21 @@ export default function App() {
             ? (data?.exists ? `${total} 張` : "")
             : tab === "clips"
               ? (clips?.enabled ? `${clips.items.length} 筆` : "")
-              : (clips ? `${clips.pins.length} 筆` : "")}
+              : tab === "pins"
+                ? (clips ? `${clips.pins.length} 筆` : "")
+                : (clips?.enabled && files ? `${files.length} 個` : "")}
         </span>
-        {tab === "clips" && !!clips?.items.length && (
-          <button className={`theme-btn ${confirmClear ? "danger" : ""}`} onClick={clearClips} title="清除剪貼簿歷史(「釘選」分頁的內容會保留)">
+        {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
+          <button
+            className={`theme-btn ${confirmClear ? "danger" : ""}`}
+            onClick={clearClips}
+            title={tab === "files" ? "清空檔案清單(不會刪除任何檔案)" : "清除剪貼簿歷史(「釘選」分頁的內容會保留)"}
+          >
             {confirmClear ? "確定清除?" : "清除"}
           </button>
         )}
-        <button className="theme-btn" onClick={() => setTheme(NEXT_THEME[theme])} title="切換主題">
-          {THEME_LABEL[theme]}
+        <button className="icon-btn" onClick={() => setTheme(NEXT_THEME[theme])} title={`主題:${THEME_LABEL[theme]}(點擊切換)`} aria-label={`主題:${THEME_LABEL[theme]}`}>
+          <ThemeIcon theme={theme} />
         </button>
         {closeMode === "button" && (
           <button className="close-btn" onClick={() => invoke("hide_popup")} title="關閉" aria-label="關閉">
@@ -279,7 +301,9 @@ export default function App() {
                 </div>
               </section>
             ))
-          : (
+          : tab === "files" ? (
+            <FilesView data={files} enabled={!!clips?.enabled} query={query} autoClose={closeMode === "leave"} onToast={showToast} />
+          ) : (
             <ClipsView
               mode={tab === "pins" ? "pins" : "history"}
               data={clips}
