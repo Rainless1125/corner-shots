@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::cliplogic::{self, ClipEntry, PinError};
+use crate::filelogic::{self, FileEntry};
 use crate::paths;
 use crate::platform;
 
@@ -36,7 +37,22 @@ pub struct ClipHistory {
     entries: Mutex<Vec<ClipEntry>>,
     /// 釘選的項目:依釘選先後排列,存到 data/pins.json
     pins: Mutex<Vec<ClipEntry>>,
+    /// 在檔案總管複製的檔案/資料夾(只存在記憶體)
+    files: Mutex<Vec<FileEntry>>,
     next_id: AtomicU64,
+}
+
+/// 給前端的檔案項目:附上檔名、所在資料夾,以及目前是否還存在
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileView {
+    pub id: u64,
+    pub path: String,
+    pub name: String,
+    pub dir: String,
+    pub is_dir: bool,
+    pub exists: bool,
+    pub copied_ms: u64,
 }
 
 /// pins.json 的格式:只存文字與釘選時間(id 每次啟動重新配發)
@@ -70,6 +86,7 @@ impl ClipHistory {
             settings: Mutex::new(settings),
             entries: Mutex::new(Vec::new()),
             pins: Mutex::new(Vec::new()),
+            files: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
         });
         me.load_pins();
@@ -129,6 +146,14 @@ impl ClipHistory {
                 e.truncate(s.max_items);
             }
         }
+        {
+            let mut f = self.files.lock().unwrap();
+            if !s.enabled {
+                f.clear();
+            } else {
+                f.truncate(s.max_items);
+            }
+        }
         *self.settings.lock().unwrap() = s;
     }
 
@@ -139,6 +164,22 @@ impl ClipHistory {
         let mut entries = self.entries.lock().unwrap();
         let pins = self.pins.lock().unwrap();
         cliplogic::push(&mut entries, &pins, text, id, now_ms(), max)
+    }
+
+    fn push_files(&self, paths: Vec<String>) -> bool {
+        let max = self.settings().max_items;
+        let mut files = self.files.lock().unwrap();
+        filelogic::push_files(&mut files, paths, || self.next_id(), now_ms(), max)
+    }
+
+    /// 依 id 取得仍存在的檔案路徑(保持傳入的順序)
+    fn existing_paths(&self, ids: &[u64]) -> Vec<String> {
+        let files = self.files.lock().unwrap();
+        ids.iter()
+            .filter_map(|id| files.iter().find(|f| f.id == *id))
+            .map(|f| f.path.clone())
+            .filter(|p| std::path::Path::new(p).exists())
+            .collect()
     }
 
     /// 在一般歷史與釘選中找文字
@@ -164,13 +205,19 @@ pub fn spawn_watcher(app: AppHandle, clips: SharedClips) {
                     last_seq = seq;
                     continue;
                 }
-                match platform::read_clipboard_text() {
+                match platform::read_clipboard() {
                     // 剪貼簿正被其他程式占用:下一輪再讀
                     platform::ClipRead::Busy => continue,
                     platform::ClipRead::Skip => last_seq = seq,
                     platform::ClipRead::Text(t) => {
                         last_seq = seq;
                         if clips.push(t) {
+                            let _ = app.emit(EVENT_CHANGED, ());
+                        }
+                    }
+                    platform::ClipRead::Files(paths) => {
+                        last_seq = seq;
+                        if clips.push_files(paths) {
                             let _ = app.emit(EVENT_CHANGED, ());
                         }
                     }
@@ -245,4 +292,69 @@ pub fn unpin_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) -> Res
     }
     let _ = app.emit(EVENT_CHANGED, ());
     clips.save_pins()
+}
+
+// ---------------- 檔案分頁 ----------------
+
+#[tauri::command]
+pub fn list_files(clips: State<'_, SharedClips>) -> Vec<FileView> {
+    let files = clips.files.lock().unwrap().clone();
+    files
+        .into_iter()
+        .map(|f| {
+            let meta = fs::metadata(&f.path).ok();
+            FileView {
+                id: f.id,
+                name: filelogic::file_name(&f.path).to_string(),
+                dir: filelogic::parent_dir(&f.path).to_string(),
+                is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                exists: meta.is_some(),
+                copied_ms: f.copied_ms,
+                path: f.path,
+            }
+        })
+        .collect()
+}
+
+/// 把選取的檔案放到剪貼簿,之後到目標資料夾按 Ctrl+V 一次貼上(一律為複製,不搬移)。
+/// 回傳實際放入的數量(已不存在的檔案會略過)。
+#[tauri::command]
+pub fn copy_files(app: AppHandle, clips: State<'_, SharedClips>, ids: Vec<u64>) -> Result<usize, String> {
+    let paths = clips.existing_paths(&ids);
+    if paths.is_empty() {
+        return Err("選取的檔案都已不存在".into());
+    }
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let owner = app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as windows_sys::Win32::Foundation::HWND)
+            .unwrap_or(std::ptr::null_mut());
+        platform::set_clipboard_files(owner, &paths)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &app;
+        platform::set_clipboard_files(0, &paths)?;
+    }
+    Ok(paths.len())
+}
+
+#[tauri::command]
+pub fn remove_file_entry(app: AppHandle, clips: State<'_, SharedClips>, id: u64) {
+    clips.files.lock().unwrap().retain(|f| f.id != id);
+    let _ = app.emit(EVENT_CHANGED, ());
+}
+
+#[tauri::command]
+pub fn clear_files(app: AppHandle, clips: State<'_, SharedClips>) {
+    clips.files.lock().unwrap().clear();
+    let _ = app.emit(EVENT_CHANGED, ());
+}
+
+/// 供拖曳使用:依 id 取得仍存在的路徑
+pub fn drag_paths(clips: &SharedClips, ids: &[u64]) -> Vec<String> {
+    clips.existing_paths(ids)
 }

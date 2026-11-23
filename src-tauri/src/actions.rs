@@ -45,8 +45,41 @@ pub fn copy_path(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String
     with_clipboard(|c| c.set_text(path.clone()))
 }
 
-/// 以原生檔案拖放把截圖拖到其他程式(行為與檔案總管拖曳相同)。
-/// 拖曳期間暫停「離開自動收起」,放開後若成功投放就收起視窗。
+/// 開始原生 OLE 檔案拖放(行為與檔案總管拖曳相同)。
+/// 拖曳期間暫停「離開自動收起」;成功投放後,在「移開即關」模式下收起視窗。
+#[cfg(windows)]
+fn begin_drag(app: &AppHandle, popup: &SharedPopup, paths: Vec<std::path::PathBuf>, image: drag::Image) -> Result<(), String> {
+    use tauri::Manager;
+    let win = app.get_webview_window("main").ok_or("找不到主視窗")?;
+    let popup = popup.clone();
+    popup.set_hold(true);
+    let (app2, popup2) = (app.clone(), popup.clone());
+    // OLE 拖放必須在擁有視窗的主執行緒執行;DoDragDrop 會一直阻塞到放開滑鼠
+    app.run_on_main_thread(move || {
+        let (app3, popup3) = (app2.clone(), popup2.clone());
+        let result = drag::start_drag(
+            &win,
+            drag::DragItem::Files(paths),
+            image,
+            move |res, _| {
+                popup3.set_hold(false);
+                // 「按 × 關閉」模式下保持開著,方便連續拖曳
+                if matches!(res, drag::DragResult::Dropped)
+                    && popup3.close_mode() == crate::popup::CloseMode::Leave
+                {
+                    crate::popup::hide(&app3, &popup3);
+                }
+            },
+            drag::Options::default(),
+        );
+        if result.is_err() {
+            popup2.set_hold(false);
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// 以原生檔案拖放把截圖拖到其他程式(預覽圖為縮圖)。
 #[tauri::command]
 pub async fn start_drag(
     app: AppHandle,
@@ -56,42 +89,37 @@ pub async fn start_drag(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use tauri::Manager;
         let path = lib.path_for(&id)?;
         let preview = lib.thumb_file(&id)?;
-        let win = app.get_webview_window("main").ok_or("找不到主視窗")?;
-        let popup = popup.inner().clone();
-
-        popup.set_hold(true);
-        let (app2, popup2) = (app.clone(), popup.clone());
-        // OLE 拖放必須在擁有視窗的主執行緒執行;DoDragDrop 會一直阻塞到放開滑鼠
-        app.run_on_main_thread(move || {
-            let (app3, popup3) = (app2.clone(), popup2.clone());
-            let result = drag::start_drag(
-                &win,
-                drag::DragItem::Files(vec![path]),
-                drag::Image::File(preview),
-                move |res, _| {
-                    popup3.set_hold(false);
-                    // 「按 × 關閉」模式下保持開著,方便連續拖曳
-                    if matches!(res, drag::DragResult::Dropped)
-                        && popup3.close_mode() == crate::popup::CloseMode::Leave
-                    {
-                        crate::popup::hide(&app3, &popup3);
-                    }
-                },
-                drag::Options::default(),
-            );
-            if result.is_err() {
-                popup2.set_hold(false);
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        begin_drag(&app, popup.inner(), vec![path], drag::Image::File(preview))
     }
     #[cfg(not(windows))]
     {
         let _ = (app, lib, popup, id);
+        Err("目前平台不支援拖曳".into())
+    }
+}
+
+/// 「檔案」分頁:把選取的多個檔案一次拖到目標資料夾(預覽圖為 App 圖示)。
+#[tauri::command]
+pub async fn start_drag_files(
+    app: AppHandle,
+    clips: State<'_, crate::clipboard::SharedClips>,
+    popup: State<'_, SharedPopup>,
+    ids: Vec<u64>,
+) -> Result<(), String> {
+    let paths = crate::clipboard::drag_paths(clips.inner(), &ids);
+    if paths.is_empty() {
+        return Err("選取的檔案都已不存在".into());
+    }
+    #[cfg(windows)]
+    {
+        const ICON: &[u8] = include_bytes!("../icons/drag.png");
+        begin_drag(&app, popup.inner(), paths.into_iter().map(Into::into).collect(), drag::Image::Raw(ICON.to_vec()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, popup, paths);
         Err("目前平台不支援拖曳".into())
     }
 }
