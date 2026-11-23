@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { loadTheme, resolveDark } from "./lib/theme";
+import { HotkeyRecorder } from "./HotkeyRecorder";
 
 type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 interface SettingsData {
   library: { folder: string; maxItems: number };
   hotCorner: { corner: Corner; edgePx: number; dwellMs: number };
   clipboard: { enabled: boolean; maxItems: number };
+  popup: { closeMode: "leave" | "button" };
+  hotkey: { enabled: boolean; keys: string };
   autostart: boolean;
 }
 
@@ -18,12 +21,21 @@ const CORNERS: { id: Corner; label: string }[] = [
   { id: "bottom-right", label: "右下" },
 ];
 
-const DEFAULTS = { maxItems: 60, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50 };
+const DEFAULTS = {
+  maxItems: 60, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
+  closeMode: "leave" as const, hotkeyEnabled: false, hotkeyKeys: "Ctrl+Alt+Space",
+};
+
+const CLOSE_MODES: { id: "leave" | "button"; label: string; desc: string }[] = [
+  { id: "leave", label: "滑鼠移開即關閉", desc: "游標離開視窗就自動收起;複製後也會自動收起。" },
+  { id: "button", label: "點選 × 關閉", desc: "按右上角 × 才收起;複製後不收起,方便連續複製。" },
+];
 
 export default function Settings() {
   const [data, setData] = useState<SettingsData | null>(null);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [hotkeyHint, setHotkeyHint] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolveDark(loadTheme()) ? "dark" : "light";
@@ -45,7 +57,7 @@ export default function Settings() {
 
   const save = async () => {
     try {
-      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner, clipboard: data.clipboard } });
+      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner, clipboard: data.clipboard, popup: data.popup, hotkey: data.hotkey } });
       setDirty(false);
       setStatus({ kind: "ok", text: "已儲存,立即生效" });
     } catch (e) {
@@ -68,6 +80,8 @@ export default function Settings() {
       library: { ...d.library, maxItems: DEFAULTS.maxItems },
       hotCorner: { corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
       clipboard: { enabled: DEFAULTS.clipEnabled, maxItems: DEFAULTS.clipMax },
+      popup: { closeMode: DEFAULTS.closeMode },
+      hotkey: { enabled: DEFAULTS.hotkeyEnabled, keys: DEFAULTS.hotkeyKeys },
     }));
 
   return (
@@ -121,6 +135,44 @@ export default function Settings() {
             onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, edgePx: Number(e.target.value) } }))}
           />
         </label>
+      </section>
+
+      <section className="card">
+        <h2>視窗與快捷鍵</h2>
+        <div className="field-col">
+          <span>關閉方式</span>
+          <div className="seg" role="radiogroup" aria-label="關閉方式">
+            {CLOSE_MODES.map((m) => (
+              <button
+                key={m.id} role="radio" aria-checked={data.popup.closeMode === m.id}
+                className={data.popup.closeMode === m.id ? "on" : ""}
+                onClick={() => patch((d) => ({ ...d, popup: { closeMode: m.id } }))}
+              >{m.label}</button>
+            ))}
+          </div>
+          <small>{CLOSE_MODES.find((m) => m.id === data.popup.closeMode)?.desc}</small>
+        </div>
+
+        <label className="switch-row" style={{ marginTop: 14 }}>
+          <span>
+            快捷鍵叫出視窗
+            <small>按一次叫出、再按一次關閉,出現在設定的觸發角落。「滑鼠移開即關閉」模式下,要先把游標移進視窗,之後移開才會關閉。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.hotkey.enabled}
+            onChange={(e) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, enabled: e.target.checked } }))}
+          />
+        </label>
+        <div className="field">
+          <span>快捷鍵</span>
+          <HotkeyRecorder
+            value={data.hotkey.keys}
+            disabled={!data.hotkey.enabled}
+            onHint={setHotkeyHint}
+            onChange={(keys) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, keys } }))}
+          />
+        </div>
+        {hotkeyHint && <p className="msg error" style={{ margin: "6px 0 0" }}>{hotkeyHint}</p>}
       </section>
 
       <section className="card">

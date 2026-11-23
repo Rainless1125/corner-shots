@@ -73,7 +73,10 @@ pub async fn start_drag(
                 drag::Image::File(preview),
                 move |res, _| {
                     popup3.set_hold(false);
-                    if matches!(res, drag::DragResult::Dropped) {
+                    // 「按 × 關閉」模式下保持開著,方便連續拖曳
+                    if matches!(res, drag::DragResult::Dropped)
+                        && popup3.close_mode() == crate::popup::CloseMode::Leave
+                    {
                         crate::popup::hide(&app3, &popup3);
                     }
                 },

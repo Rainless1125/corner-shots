@@ -5,6 +5,7 @@ mod clipboard;
 mod cliplogic;
 mod debuglog;
 mod hot_corner;
+mod hotkey;
 mod library;
 mod paths;
 mod platform;
@@ -32,6 +33,8 @@ pub fn run() {
     let config: hot_corner::SharedConfig = Arc::new(Mutex::new(loaded.hot_corner));
 
     let popup: popup::SharedPopup = Arc::new(popup::PopupState::default());
+    popup.set_close_mode(loaded.popup.close_mode);
+    let hotkey_settings = loaded.hotkey.clone();
 
     let library = library::Library::new(loaded.library);
     let clips = clipboard::ClipHistory::new(loaded.clipboard);
@@ -40,6 +43,8 @@ pub fn run() {
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_popup(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(hotkey::plugin())
+        .manage(hotkey::HotkeyState(Mutex::new(hotkey_settings)))
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, responder| {
             library::handle_thumb_request(ctx.app_handle(), req, responder);
         })
@@ -65,12 +70,15 @@ pub fn run() {
             clipboard::remove_clip,
             clipboard::clear_clips,
             clipboard::pin_clip,
-            clipboard::unpin_clip
+            clipboard::unpin_clip,
+            hotkey::suspend_hotkey,
+            hotkey::resume_hotkey
         ])
         .setup(move |app| {
             popup::setup_window(app.handle());
             autostart::refresh_path();
             tray::setup(app.handle())?;
+            hotkey::init(app.handle());
             library::spawn_watcher(app.handle().clone(), library.clone());
             clipboard::spawn_watcher(app.handle().clone(), clips.clone());
             hot_corner::spawn(app.handle().clone(), config.clone(), popup.clone());

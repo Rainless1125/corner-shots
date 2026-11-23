@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::geometry::{corner_zone, place_in_corner, Rect};
@@ -24,9 +25,44 @@ const LEAVE_GRACE: Duration = Duration::from_millis(500);
 const HIDE_ANIM: Duration = Duration::from_millis(180);
 const WATCH_INTERVAL: Duration = Duration::from_millis(60);
 
+/// 關閉方式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseMode {
+    /// 滑鼠移開視窗即自動收起(預設)
+    #[default]
+    Leave,
+    /// 只有按 ×(或再按一次快捷鍵、點系統匣圖示)才收起;複製後也不收起,可連續複製
+    Button,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PopupSettings {
+    pub close_mode: CloseMode,
+}
+
+/// 是什麼叫出視窗
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowSource {
+    /// 游標停在熱角:游標本來就在角落,離開判斷可立即開始
+    HotCorner,
+    /// 快捷鍵、系統匣、再次執行程式:使用者明確要求,即使前景是全螢幕程式也顯示;
+    /// 游標可能在螢幕任何位置,所以要等游標先進入視窗一次,才開始「移開即關」的判斷
+    Explicit,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownPayload {
+    close_mode: CloseMode,
+}
+
 #[derive(Default)]
 pub struct PopupState {
     visible: AtomicBool,
+    /// 關閉方式為「按 × 關閉」
+    manual_close: AtomicBool,
     /// 前端在拖曳檔案到其他程式時設為 true,避免游標離開視窗而被收起
     hold: AtomicBool,
     /// 最近一次前端回報的主題是否為淺色(預設 false = 深色),每次彈出時用來重新套用毛玻璃染色
@@ -34,6 +70,20 @@ pub struct PopupState {
 }
 
 pub type SharedPopup = Arc<PopupState>;
+
+impl PopupState {
+    pub fn set_close_mode(&self, mode: CloseMode) {
+        self.manual_close.store(mode == CloseMode::Button, Ordering::SeqCst);
+    }
+
+    pub fn close_mode(&self) -> CloseMode {
+        if self.manual_close.load(Ordering::SeqCst) { CloseMode::Button } else { CloseMode::Leave }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible.load(Ordering::SeqCst)
+    }
+}
 
 pub fn setup_window(app: &AppHandle) {
     #[cfg(windows)]
@@ -48,9 +98,12 @@ pub fn setup_window(app: &AppHandle) {
     let _ = app;
 }
 
-/// 熱區觸發時呼叫:略過全螢幕程式,定位後在不搶焦點的情況下顯示。
-pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
-    if popup.visible.load(Ordering::SeqCst) || platform::fullscreen_app_active() {
+/// 定位後在不搶焦點的情況下顯示。熱角觸發時會略過全螢幕程式。
+pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload, source: ShowSource) {
+    if popup.visible.load(Ordering::SeqCst) {
+        return;
+    }
+    if source == ShowSource::HotCorner && platform::fullscreen_app_active() {
         return;
     }
     let Some(win) = app.get_webview_window("main") else { return };
@@ -87,12 +140,16 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload) {
         // 每次顯示都重新套用材質與深淺色:tao 在系統主題變更時會改寫視窗的深淺色屬性
         apply_vibrancy(&app2, !popup2.light.load(Ordering::SeqCst), false);
         popup2.visible.store(true, Ordering::SeqCst);
-        let _ = app2.emit(EVENT_SHOWN, ());
-        spawn_leave_watcher(app2.clone(), popup2.clone(), payload2, rect);
+        let mode = popup2.close_mode();
+        let _ = app2.emit(EVENT_SHOWN, ShownPayload { close_mode: mode });
+        if mode == CloseMode::Leave {
+            spawn_leave_watcher(app2.clone(), popup2.clone(), payload2, rect, source == ShowSource::Explicit);
+        }
     });
 }
 
 /// 不是由熱區觸發(系統匣、再次啟動)時,以游標所在螢幕與設定的角落顯示。
+/// 快捷鍵、系統匣等明確要求時呼叫:在游標所在螢幕、依設定的角落顯示。
 pub fn show_at_cursor(app: &AppHandle, popup: &SharedPopup, config: &SharedConfig) {
     let Some(info) = cursor_info() else { return };
     let payload = TriggerPayload {
@@ -102,11 +159,21 @@ pub fn show_at_cursor(app: &AppHandle, popup: &SharedPopup, config: &SharedConfi
         scale: info.scale,
         cursor: (info.x, info.y),
     };
-    show(app, popup, &payload);
+    show(app, popup, &payload, ShowSource::Explicit);
+}
+
+/// 開著就關、關著就開(快捷鍵、系統匣左鍵)。
+pub fn toggle_at_cursor(app: &AppHandle, popup: &SharedPopup, config: &SharedConfig) {
+    if popup.is_visible() {
+        hide(app, popup);
+    } else {
+        show_at_cursor(app, popup, config);
+    }
 }
 
 /// 視窗顯示期間監看游標;離開「視窗 + 熱區 + 兩者之間」的範圍超過寬限時間就收起。
-fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPayload, win: Rect) {
+/// `arm_on_enter`:游標先進入視窗一次才開始判斷離開(快捷鍵叫出時游標可能在任何地方)。
+fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPayload, win: Rect, arm_on_enter: bool) {
     let config: SharedConfig = app.state::<SharedConfig>().inner().clone();
     thread::spawn(move || {
         let cfg = config.lock().unwrap().clone();
@@ -115,15 +182,23 @@ fn spawn_leave_watcher(app: AppHandle, popup: SharedPopup, payload: TriggerPaylo
         // 範圍 = 視窗 + 熱區 + 觸發當下的游標位置(系統匣點擊時游標在工作列),及其間路徑
         let (cx, cy) = payload.cursor;
         let at_cursor = Rect { left: cx - 4, top: cy - 4, right: cx + 5, bottom: cy + 5 };
-        let inner = win.inflate((8.0 * payload.scale) as i32).union(zone).union(at_cursor);
+        let win_area = win.inflate((8.0 * payload.scale) as i32);
+        let inner = win_area.union(zone).union(at_cursor);
 
+        let mut armed = !arm_on_enter;
         let mut leave = DwellTrigger::new(LEAVE_GRACE);
         loop {
             thread::sleep(WATCH_INTERVAL);
-            if !popup.visible.load(Ordering::SeqCst) {
+            // 視窗已收起,或設定改成「按 × 關閉」:停止監看
+            if !popup.visible.load(Ordering::SeqCst) || popup.manual_close.load(Ordering::SeqCst) {
                 return;
             }
-            let outside = match cursor_info() {
+            let cursor = cursor_info();
+            if !armed {
+                armed = cursor.map(|c| win_area.contains(c.x, c.y)).unwrap_or(false);
+                continue;
+            }
+            let outside = match cursor {
                 Some(c) => !inner.contains(c.x, c.y),
                 None => false,
             };

@@ -6,6 +6,8 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 
 use crate::clipboard::{ClipboardSettings, SharedClips};
 use crate::hot_corner::{HotCornerConfig, SharedConfig};
+use crate::hotkey::{self, HotkeySettings, HotkeyState};
+use crate::popup::{PopupSettings, SharedPopup};
 use crate::library::{LibrarySettings, SharedLibrary};
 use crate::tray::TrayState;
 use crate::{autostart, paths, rules};
@@ -19,6 +21,8 @@ pub struct Settings {
     pub library: LibrarySettings,
     pub hot_corner: HotCornerConfig,
     pub clipboard: ClipboardSettings,
+    pub popup: PopupSettings,
+    pub hotkey: HotkeySettings,
 }
 
 /// 給前端的設定:自啟動狀態以登錄檔為準,不存檔。
@@ -60,12 +64,16 @@ pub fn get_settings(
     lib: State<'_, SharedLibrary>,
     cfg: State<'_, SharedConfig>,
     clips: State<'_, SharedClips>,
+    popup: State<'_, SharedPopup>,
+    hotkey_state: State<'_, HotkeyState>,
 ) -> SettingsView {
     SettingsView {
         settings: Settings {
             library: lib.settings(),
             hot_corner: cfg.lock().unwrap().clone(),
             clipboard: clips.settings(),
+            popup: PopupSettings { close_mode: popup.close_mode() },
+            hotkey: hotkey_state.0.lock().unwrap().clone(),
         },
         autostart: autostart::is_enabled(),
     }
@@ -77,6 +85,7 @@ pub fn save_settings(
     lib: State<'_, SharedLibrary>,
     cfg: State<'_, SharedConfig>,
     clips: State<'_, SharedClips>,
+    popup: State<'_, SharedPopup>,
     settings: Settings,
 ) -> Result<(), String> {
     rules::validate(
@@ -86,11 +95,17 @@ pub fn save_settings(
         settings.hot_corner.dwell_ms,
     )?;
     rules::validate_clip_max(settings.clipboard.max_items)?;
+    if settings.hotkey.enabled {
+        rules::validate_hotkey(&settings.hotkey.keys)?;
+    }
+    // 先註冊快捷鍵:被其他程式占用時整個儲存失敗,原本的設定(含快捷鍵)維持不變
+    hotkey::apply(&app, &settings.hotkey)?;
     save_to_disk(&settings)?;
     // 熱區輪詢每次都讀最新設定;資料夾監看執行緒會在 1 秒內發現資料夾變更並重新監看
     lib.set_settings(settings.library.clone());
     *cfg.lock().unwrap() = settings.hot_corner.clone();
     clips.set_settings(settings.clipboard.clone()); // 關閉時會一併清空歷史
+    popup.set_close_mode(settings.popup.close_mode);
     let _ = app.emit(EVENT_SETTINGS_CHANGED, ());
     let _ = app.emit(crate::clipboard::EVENT_CHANGED, ());
     Ok(())
