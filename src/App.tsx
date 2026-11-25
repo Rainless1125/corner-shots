@@ -5,6 +5,7 @@ import { groupByDay } from "./lib/group";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
 import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
+import { ContextMenu } from "./ContextMenu";
 
 type Tab = "shots" | "clips" | "pins" | "files";
 const TABS: { id: Tab; label: string }[] = [
@@ -54,11 +55,12 @@ interface ThumbProps {
   /** 複製後是否自動收起視窗(「滑鼠移開即關」模式) */
   autoClose: boolean;
   onHover: (item: ShotItem | null) => void;
+  onMenu: (item: ShotItem, x: number, y: number) => void;
 }
 
 type CloseMode = "leave" | "button";
 
-function Thumb({ item, index, autoClose, onHover }: ThumbProps) {
+function Thumb({ item, index, autoClose, onHover, onMenu }: ThumbProps) {
   const [attempt, setAttempt] = useState(0);
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const down = useRef<{ x: number; y: number } | null>(null);
@@ -110,6 +112,7 @@ function Thumb({ item, index, autoClose, onHover }: ThumbProps) {
       onMouseLeave={() => { down.current = null; cancelHover(); }}
       onMouseMove={onMouseMove}
       onClick={onClick}
+      onContextMenu={(e) => { e.preventDefault(); cancelHover(); onMenu(item, e.clientX, e.clientY); }}
     >
       <img
         // 檔案可能還在寫入,失敗時重試一次
@@ -138,6 +141,7 @@ export default function App() {
   const [preview, setPreview] = useState<Preview>(null);
   const [tab, setTab] = useState<Tab>(loadTab);
   const [closeMode, setCloseMode] = useState<CloseMode>("leave");
+  const [shotMenu, setShotMenu] = useState<{ item: ShotItem; x: number; y: number } | null>(null);
   const [clips, setClips] = useState<ClipList | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
@@ -175,6 +179,19 @@ export default function App() {
     invoke(tab === "files" ? "clear_files" : "clear_clips");
   };
 
+  // 截圖右鍵選單的動作
+  const shotAction = async (cmd: string, id: string, done?: string) => {
+    try {
+      await invoke(cmd, { id });
+      if (done) showToast(done, "info");
+      // 複製類動作在「移開即關」模式下跟點擊縮圖一樣自動收起;開啟類動作由後端收起
+      if ((cmd === "copy_image" || cmd === "copy_path") && closeMode === "leave") window.setTimeout(() => invoke("hide_popup"), 700);
+      if (cmd === "trash_shot") reload();
+    } catch (e) {
+      showToast(String(e));
+    }
+  };
+
   // 主題:套用到 <html>,並同步毛玻璃染色
   useEffect(() => {
     const apply = () => {
@@ -208,6 +225,7 @@ export default function App() {
         setShown(false);
         setPreview(null);
         setConfirmClear(false);
+        setShotMenu(null);
         hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
@@ -296,7 +314,11 @@ export default function App() {
                 <h2>{g.label}</h2>
                 <div className="grid">
                   {g.items.map((it) => (
-                    <Thumb key={it.id} item={it} index={index++} autoClose={closeMode === "leave"} onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)} />
+                    <Thumb
+                      key={it.id} item={it} index={index++} autoClose={closeMode === "leave"}
+                      onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)}
+                      onMenu={(item, x, y) => setShotMenu({ item, x, y })}
+                    />
                   ))}
                 </div>
               </section>
@@ -314,6 +336,24 @@ export default function App() {
             />
           )}
       </div>
+
+      {shotMenu && (
+        <ContextMenu
+          x={shotMenu.x}
+          y={shotMenu.y}
+          onClose={() => setShotMenu(null)}
+          items={[
+            { label: "複製圖片", hint: "點擊", onSelect: () => shotAction("copy_image", shotMenu.item.id, "已複製圖片") },
+            { label: "複製路徑", hint: "Shift+點擊", onSelect: () => shotAction("copy_path", shotMenu.item.id, "已複製路徑") },
+            { label: "開啟檔案位置", separatorBefore: true, onSelect: () => shotAction("reveal_shot", shotMenu.item.id) },
+            { label: "用預設程式開啟", onSelect: () => shotAction("open_shot", shotMenu.item.id) },
+            {
+              label: "刪除到資源回收筒", confirm: "再按一次確認刪除", separatorBefore: true,
+              onSelect: () => shotAction("trash_shot", shotMenu.item.id, "已移到資源回收筒"),
+            },
+          ]}
+        />
+      )}
 
       <div className={`toast ${toast ? "is-open" : ""} ${toast?.kind === "info" ? "is-info" : ""}`} role="status">{toast?.msg}</div>
 

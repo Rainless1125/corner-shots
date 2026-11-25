@@ -123,3 +123,30 @@ pub async fn start_drag_files(
         Err("目前平台不支援拖曳".into())
     }
 }
+
+// ---------------- 截圖右鍵選單 ----------------
+
+/// 開啟檔案位置:在檔案總管中選取這張截圖,並收起彈出視窗(使用者要切到檔案總管)。
+#[tauri::command]
+pub fn reveal_shot(app: AppHandle, lib: State<'_, SharedLibrary>, popup: State<'_, SharedPopup>, id: String) -> Result<(), String> {
+    let path = lib.path_for(&id)?;
+    crate::platform::reveal_in_explorer(&path.to_string_lossy())?;
+    crate::popup::hide(&app, popup.inner());
+    Ok(())
+}
+
+/// 用預設程式開啟,並收起彈出視窗。
+#[tauri::command]
+pub fn open_shot(app: AppHandle, lib: State<'_, SharedLibrary>, popup: State<'_, SharedPopup>, id: String) -> Result<(), String> {
+    let path = lib.path_for(&id)?;
+    crate::platform::shell_open(&path.to_string_lossy())?;
+    crate::popup::hide(&app, popup.inner());
+    Ok(())
+}
+
+/// 刪除到資源回收筒(可復原)。資料夾監看會偵測到變更並更新清單。
+#[tauri::command]
+pub fn trash_shot(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String> {
+    let path = lib.path_for(&id)?;
+    crate::platform::move_to_recycle_bin(&path.to_string_lossy())
+}

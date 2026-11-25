@@ -441,3 +441,59 @@ fn wide_str(s: &str) -> Vec<u16> {
 pub fn set_clipboard_files(_owner: isize, _paths: &[String]) -> Result<(), String> {
     Err("目前平台不支援".into())
 }
+
+// ---------------- 檔案操作(截圖右鍵選單) ----------------
+
+/// 在檔案總管開啟所在資料夾並選取該檔案。
+/// 用 raw_arg 原樣傳入 `/select,"路徑"`,避免路徑含空白或逗號時被錯誤拆開。
+#[cfg(windows)]
+pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{path}\""))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("無法開啟檔案總管:{e}"))
+}
+
+/// 用預設程式開啟(與在檔案總管雙擊相同)。
+#[cfg(windows)]
+pub fn shell_open(path: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let r = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(path).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+    };
+    // 回傳值大於 32 表示成功
+    if r as isize > 32 { Ok(()) } else { Err("找不到可以開啟這個檔案的程式".into()) }
+}
+
+/// 移到資源回收筒(可復原),不顯示系統確認或進度視窗。
+#[cfg(windows)]
+pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, SHFILEOPSTRUCTW};
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+    // pFrom 必須以兩個 NUL 結尾
+    let mut from: Vec<u16> = path.encode_utf16().collect();
+    from.extend([0, 0]);
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.as_ptr();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(format!("無法刪除(錯誤碼 {rc}),檔案可能正在被其他程式使用"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn reveal_in_explorer(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
+#[cfg(not(windows))]
+pub fn shell_open(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
+#[cfg(not(windows))]
+pub fn move_to_recycle_bin(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
