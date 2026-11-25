@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 
 export interface FileItem {
   id: number;
@@ -48,12 +49,16 @@ interface Props {
 
 export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
   const [sel, setSel] = useState<Set<number>>(new Set());
+  const [menu, setMenu] = useState<{ f: FileItem; x: number; y: number } | null>(null);
   const down = useRef<{ x: number; y: number; id: number } | null>(null);
   const dragged = useRef(false);
 
   // 視窗收起(清單被清空)時清除選取;清單更新時移除已不在清單或已不存在的選取
   useEffect(() => {
-    if (!data) return setSel(new Set());
+    if (!data) {
+      setMenu(null);
+      return setSel(new Set());
+    }
     setSel((s) => new Set([...s].filter((id) => data.some((f) => f.id === id && f.exists))));
   }, [data]);
 
@@ -91,8 +96,7 @@ export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
   // 依清單順序取出選取的 id
   const selectedIds = () => (data ?? []).filter((f) => sel.has(f.id) && f.exists).map((f) => f.id);
 
-  const copy = async () => {
-    const ids = selectedIds();
+  const copy = async (ids: number[] = selectedIds()) => {
     if (ids.length === 0) return;
     try {
       const n = await invoke<number>("copy_files", { ids });
@@ -103,9 +107,27 @@ export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
     }
   };
 
-  const remove = (e: React.MouseEvent, f: FileItem) => {
-    e.stopPropagation();
+  const remove = (e: React.MouseEvent | null, f: FileItem) => {
+    e?.stopPropagation();
     invoke("remove_file_entry", { id: f.id });
+  };
+
+  const run = (cmd: string, id: number) => invoke(cmd, { id }).catch((err) => onToast(String(err)));
+
+  // 右鍵選單:已不存在的項目只能從清單移除;不提供刪除檔案(這裡是使用者各處的原始檔案)
+  const menuItems = (f: FileItem): MenuItem[] => {
+    const remove_: MenuItem = { label: "從清單移除", hint: "不會刪除檔案", separatorBefore: f.exists, onSelect: () => remove(null, f) };
+    if (!f.exists) return [remove_];
+    const ids = selectedIds();
+    const items: MenuItem[] = [];
+    if (sel.has(f.id) && ids.length > 1) items.push({ label: `複製已選的 ${ids.length} 個`, onSelect: () => copy(ids) });
+    items.push(
+      { label: f.isDir ? "複製這個資料夾" : "複製這個檔案", onSelect: () => copy([f.id]) },
+      { label: "開啟檔案位置", separatorBefore: true, onSelect: () => run("reveal_file_entry", f.id) },
+      { label: f.isDir ? "開啟資料夾" : "用預設程式開啟", onSelect: () => run("open_file_entry", f.id) },
+      remove_,
+    );
+    return items;
   };
 
   // 拖曳:拖的是已選取的項目就一次拖走全部選取,否則只拖這一個
@@ -140,6 +162,7 @@ export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
                 onMouseLeave={() => { down.current = null; }}
                 onMouseMove={onMouseMove}
                 onClick={() => { if (dragged.current) { dragged.current = false; return; } toggle(f); }}
+                onContextMenu={(e) => { e.preventDefault(); down.current = null; setMenu({ f, x: e.clientX, y: e.clientY }); }}
               >
                 <span className={`check ${sel.has(f.id) ? "on" : ""}`} aria-hidden="true">
                   <svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -155,10 +178,11 @@ export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
           </div>
         </section>
       ))}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.f)} onClose={() => setMenu(null)} />}
       <div className="file-bar">
         <button className="link" onClick={toggleAll} disabled={selectable.length === 0}>{allSelected ? "取消全選" : "全選"}</button>
         <span className="file-bar-count">{count > 0 ? `已選 ${count} 個` : "點選檔案以勾選"}</span>
-        <button className="primary" onClick={copy} disabled={count === 0}>複製 {count > 0 ? `${count} 個` : ""}</button>
+        <button className="primary" onClick={() => copy()} disabled={count === 0}>複製 {count > 0 ? `${count} 個` : ""}</button>
       </div>
     </div>
   );

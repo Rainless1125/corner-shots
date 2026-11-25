@@ -80,6 +80,8 @@ pub fn run() {
             clipboard::copy_files,
             clipboard::remove_file_entry,
             clipboard::clear_files,
+            clipboard::reveal_file_entry,
+            clipboard::open_file_entry,
             hotkey::suspend_hotkey,
             hotkey::resume_hotkey
         ])
