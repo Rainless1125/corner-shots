@@ -358,3 +358,36 @@ pub fn clear_files(app: AppHandle, clips: State<'_, SharedClips>) {
 pub fn drag_paths(clips: &SharedClips, ids: &[u64]) -> Vec<String> {
     clips.existing_paths(ids)
 }
+
+/// 依 id 取得檔案分頁中的路徑(不檢查是否存在)
+fn file_path_of(clips: &SharedClips, id: u64) -> Result<String, String> {
+    clips.files.lock().unwrap().iter().find(|f| f.id == id).map(|f| f.path.clone()).ok_or_else(|| "找不到這個項目".to_string())
+}
+
+/// 檔案分頁右鍵:開啟檔案位置(在檔案總管中選取),並收起彈出視窗。
+#[tauri::command]
+pub fn reveal_file_entry(
+    app: AppHandle,
+    clips: State<'_, SharedClips>,
+    popup: State<'_, crate::popup::SharedPopup>,
+    id: u64,
+) -> Result<(), String> {
+    let path = file_path_of(clips.inner(), id)?;
+    platform::reveal_in_explorer(&path)?;
+    crate::popup::hide(&app, popup.inner());
+    Ok(())
+}
+
+/// 檔案分頁右鍵:用預設程式開啟檔案,或直接打開資料夾,並收起彈出視窗。
+#[tauri::command]
+pub fn open_file_entry(
+    app: AppHandle,
+    clips: State<'_, SharedClips>,
+    popup: State<'_, crate::popup::SharedPopup>,
+    id: u64,
+) -> Result<(), String> {
+    let path = file_path_of(clips.inner(), id)?;
+    platform::shell_open(&path)?;
+    crate::popup::hide(&app, popup.inner());
+    Ok(())
+}

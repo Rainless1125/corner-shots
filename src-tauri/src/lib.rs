@@ -63,6 +63,9 @@ pub fn run() {
             actions::copy_path,
             actions::start_drag,
             actions::start_drag_files,
+            actions::reveal_shot,
+            actions::open_shot,
+            actions::trash_shot,
             settings::get_settings,
             settings::save_settings,
             settings::set_autostart,
@@ -77,6 +80,8 @@ pub fn run() {
             clipboard::copy_files,
             clipboard::remove_file_entry,
             clipboard::clear_files,
+            clipboard::reveal_file_entry,
+            clipboard::open_file_entry,
             hotkey::suspend_hotkey,
             hotkey::resume_hotkey
         ])
