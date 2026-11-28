@@ -50,12 +50,12 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
 .panel.is-shown > :nth-child(2) { transition-delay: 30ms; }
 .panel.is-shown > :nth-child(3) { transition-delay: 60ms; }
 
-header { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px 0; }
+header { display: flex; align-items: center; gap: 6px; margin: 0 4px 10px 0; }
 header h1 { margin: 0; font-size: 15px; font-weight: 600; }
-.count { flex: 1; font-size: 12px; color: var(--text-dim); }
+.count { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .theme-btn {
   font: inherit; font-size: 12px; color: var(--text); background: var(--chip);
-  border: 0; border-radius: 6px; padding: 4px 9px; cursor: pointer; transition: background 120ms;
+  border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; white-space: nowrap; transition: background 120ms;
 }
 .theme-btn:hover { background: var(--chip-hover); }
 
@@ -177,7 +177,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--chip); }
 .tabs button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--text-dim);
-  background: transparent; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer;
+  background: transparent; border: 0; border-radius: 5px; padding: 3px 7px; cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
 .tabs button:hover { color: var(--text); }
@@ -330,3 +330,43 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .update-msg.error { color: #f85149; margin: 0; }
 :root[data-theme="light"] .update-msg.ok { color: #1a7f37; }
 :root[data-theme="light"] .update-msg.error { color: #c42b1c; }
+
+/* ---------- 捷徑分頁 ---------- */
+.shortcuts { position: relative; min-height: 100%; display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+.sc-add {
+  display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px; border-radius: 6px;
+  border: 1px dashed var(--border); background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.sc-add:hover { background: var(--chip); color: var(--text); border-color: var(--accent); }
+.sc-form { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 6px; background: var(--chip); }
+.sc-input {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--thumb-bg); padding: 6px 10px; outline: 0;
+  border: 1px solid var(--border); border-bottom: 2px solid var(--border); border-radius: 6px;
+}
+.sc-input:focus { border-bottom-color: var(--accent); }
+.sc-input::placeholder { color: var(--text-dim); }
+.sc-error { margin: 0; font-size: 12px; color: #f85149; }
+:root[data-theme="light"] .sc-error { color: #c42b1c; }
+.sc-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.sc-btn { font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 6px; border: 0; cursor: pointer; background: var(--chip-hover); color: var(--text); }
+.sc-btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
+.sc-btn:disabled { opacity: 0.4; cursor: default; }
+.sc-list { display: flex; flex-direction: column; gap: 4px; }
+.sc-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: var(--chip);
+  cursor: pointer; user-select: none; animation: thumb-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; transition: background 120ms;
+}
+.sc-row:hover { background: var(--chip-hover); }
+.sc-row:active { transform: scale(0.99); }
+.sc-row.is-missing { opacity: 0.5; }
+.sc-icon { flex: none; width: 22px; height: 22px; color: var(--accent); }
+.sc-icon.file, .sc-icon.missing { color: var(--text-dim); }
+.sc-text { min-width: 0; display: flex; flex-direction: column; }
+.sc-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-target { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-drop {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 5;
+  border: 2px dashed var(--accent); border-radius: 8px; background: var(--bar-bg); color: var(--accent);
+  font-size: 14px; font-weight: 600; pointer-events: none;
+}

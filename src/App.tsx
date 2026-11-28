@@ -6,22 +6,24 @@ import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme 
 import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
+import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
 
-type Tab = "shots" | "clips" | "pins" | "files";
+type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts";
 const TABS: { id: Tab; label: string }[] = [
   { id: "shots", label: "截圖" },
   { id: "clips", label: "剪貼簿" },
   { id: "pins", label: "釘選" },
   { id: "files", label: "檔案" },
+  { id: "shortcuts", label: "捷徑" },
 ];
 const TAB_KEY = "corner-shots.tab";
 const loadTab = (): Tab => {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return t === "clips" || t === "pins" || t === "files" ? t : "shots";
+    return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑" };
 
 /** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -156,6 +158,11 @@ export default function App() {
     invoke<ListResult>("list_screenshots").then(setData).catch(() => setData(null));
   }, []);
   const [files, setFiles] = useState<FileItem[] | null>(null);
+  const [shortcuts, setShortcuts] = useState<ShortcutItem[] | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const reloadShortcuts = useCallback(() => {
+    invoke<ShortcutItem[]>("list_shortcuts").then(setShortcuts).catch(() => setShortcuts(null));
+  }, []);
   const reloadClips = useCallback(() => {
     invoke<ClipList>("list_clipboard").then(setClips).catch(() => setClips(null));
     invoke<FileItem[]>("list_files").then(setFiles).catch(() => setFiles(null));
@@ -219,6 +226,7 @@ export default function App() {
         }
         reload();
         reloadClips();
+        reloadShortcuts();
         setShown(true);
       }),
       listen("popup-hiding", () => {
@@ -226,13 +234,37 @@ export default function App() {
         setPreview(null);
         setConfirmClear(false);
         setShotMenu(null);
-        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setQuery(""); }, 300);
+        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
       listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
+      listen("shortcuts-changed", () => setShown((s) => { if (s) reloadShortcuts(); return s; })),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, reloadClips, theme]);
+  }, [reload, reloadClips, reloadShortcuts, theme]);
+
+  // 從檔案總管把資料夾/檔案拖進「捷徑」分頁即新增(其他分頁不處理)
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  useEffect(() => {
+    const subs = [
+      listen("tauri://drag-enter", () => { if (tabRef.current === "shortcuts") setDropActive(true); }),
+      listen("tauri://drag-leave", () => setDropActive(false)),
+      listen<{ paths?: string[] }>("tauri://drag-drop", async (e) => {
+        setDropActive(false);
+        if (tabRef.current !== "shortcuts") return;
+        const paths = e.payload?.paths ?? [];
+        let added = 0;
+        let lastError = "";
+        for (const target of paths) {
+          try { await invoke("add_shortcut", { name: "", target }); added++; } catch (err) { lastError = String(err); }
+        }
+        if (added > 0) showToast(`已新增 ${added} 個捷徑`, "info");
+        else if (lastError) showToast(lastError);
+      }),
+    ];
+    return () => { subs.forEach((s) => s.then((f) => f())); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -265,7 +297,9 @@ export default function App() {
               ? (clips?.enabled ? `${clips.items.length} 筆` : "")
               : tab === "pins"
                 ? (clips ? `${clips.pins.length} 筆` : "")
-                : (clips?.enabled && files ? `${files.length} 個` : "")}
+                : tab === "files"
+                  ? (clips?.enabled && files ? `${files.length} 個` : "")
+                  : (shortcuts ? `${shortcuts.length} 個` : "")}
         </span>
         {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
           <button
@@ -323,7 +357,9 @@ export default function App() {
                 </div>
               </section>
             ))
-          : tab === "files" ? (
+          : tab === "shortcuts" ? (
+            <ShortcutsView data={shortcuts} query={query} dropActive={dropActive} onToast={showToast} onInputFocus={searchFocus} />
+          ) : tab === "files" ? (
             <FilesView data={files} enabled={!!clips?.enabled} query={query} autoClose={closeMode === "leave"} onToast={showToast} />
           ) : (
             <ClipsView
