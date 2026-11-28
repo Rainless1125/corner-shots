@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { loadTheme, resolveDark } from "./lib/theme";
 import { HotkeyRecorder } from "./HotkeyRecorder";
+import { UpdateCard } from "./UpdateCard";
 
 type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 interface SettingsData {
@@ -207,6 +208,8 @@ export default function Settings() {
           <input type="checkbox" role="switch" checked={data.autostart} onChange={(e) => toggleAutostart(e.target.checked)} />
         </label>
       </section>
+
+      <UpdateCard />
 
       <footer>
         <span className={`msg ${status?.kind ?? ""}`}>{status?.text ?? (dirty ? "有尚未儲存的變更" : "")}</span>

@@ -70,6 +70,7 @@ pub fn run() {
             settings::save_settings,
             settings::set_autostart,
             settings::open_settings,
+            settings::open_project_url,
             clipboard::list_clipboard,
             clipboard::copy_clip,
             clipboard::remove_clip,
