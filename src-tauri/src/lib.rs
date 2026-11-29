@@ -14,6 +14,8 @@ mod popup;
 mod rules;
 mod scan;
 mod settings;
+mod shortcuts;
+mod shortlogic;
 mod tray;
 mod trigger;
 mod webview;
@@ -39,6 +41,7 @@ pub fn run() {
 
     let library = library::Library::new(loaded.library);
     let clips = clipboard::ClipHistory::new(loaded.clipboard);
+    let shortcut_store = shortcuts::ShortcutStore::load();
 
     tauri::Builder::default()
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
@@ -53,6 +56,7 @@ pub fn run() {
         .manage(popup.clone())
         .manage(library.clone())
         .manage(clips.clone())
+        .manage(shortcut_store)
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
             popup::hide_popup,
@@ -71,6 +75,15 @@ pub fn run() {
             settings::set_autostart,
             settings::open_settings,
             settings::open_project_url,
+            shortcuts::list_shortcuts,
+            shortcuts::add_shortcut,
+            shortcuts::update_shortcut,
+            shortcuts::remove_shortcut,
+            shortcuts::move_shortcut_up,
+            shortcuts::move_shortcut_down,
+            shortcuts::open_shortcut,
+            shortcuts::reveal_shortcut,
+            shortcuts::copy_shortcut_target,
             clipboard::list_clipboard,
             clipboard::copy_clip,
             clipboard::remove_clip,

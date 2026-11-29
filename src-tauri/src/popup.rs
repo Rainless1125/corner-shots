@@ -125,6 +125,8 @@ pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload, sour
         let _ = win2.set_position(pos);
         let _ = win2.set_size(size);
         let _ = win2.set_position(pos);
+        // 每次顯示都重設「暫停自動收起」:即使前端上次漏了結束通知,也不會一直卡住
+        popup2.hold.store(false, Ordering::SeqCst);
         #[cfg(windows)]
         if let Ok(hwnd) = win2.hwnd() {
             platform::set_no_activate(hwnd.0 as _, true);
