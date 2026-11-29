@@ -22,11 +22,12 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "顯示截圖", true, None::<&str>)?;
     let open_folder = MenuItem::with_id(app, "open-folder", "開啟截圖資料夾", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?;
+    let check_update = MenuItem::with_id(app, "check-update", "檢查更新…", true, None::<&str>)?;
     let auto = CheckMenuItem::with_id(app, "autostart", "開機自動啟動", true, autostart::is_enabled(), None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "結束", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&show, &open_folder, &PredefinedMenuItem::separator(app)?, &settings_item, &auto, &PredefinedMenuItem::separator(app)?, &quit],
+        &[&show, &open_folder, &PredefinedMenuItem::separator(app)?, &settings_item, &auto, &check_update, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
 
     app.manage(TrayState { autostart: auto.clone() });
@@ -38,6 +39,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_popup(app),
             "settings" => { let _ = settings::open_settings_window(app); }
+            "check-update" => settings::open_settings_and_check(app),
             "open-folder" => open_folder_in_explorer(app),
             "autostart" => {
                 let want = !autostart::is_enabled();

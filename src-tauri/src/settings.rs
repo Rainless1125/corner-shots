@@ -143,3 +143,29 @@ pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
+
+/// 用瀏覽器開啟本專案的 GitHub 網址(Release 頁面或 zip 下載連結)。只允許本專案網址。
+#[tauri::command]
+pub fn open_project_url(url: String) -> Result<(), String> {
+    if !rules::is_project_url(&url) {
+        return Err("不允許開啟這個網址".into());
+    }
+    crate::platform::shell_open(&url)
+}
+
+/// 系統匣「檢查更新…」:開啟設定視窗並立即檢查。
+/// 視窗已開著就通知它檢查;否則以 ?check=1 開啟,載入後自動檢查。
+pub fn open_settings_and_check(app: &AppHandle) {
+    if app.get_webview_window("settings").is_some() {
+        let _ = open_settings_window(app);
+        let _ = app.emit_to("settings", "check-update", ());
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html?view=settings&check=1".into()))
+        .title("corner-shots 設定")
+        .inner_size(460.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .build();
+}

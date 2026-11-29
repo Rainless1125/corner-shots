@@ -49,6 +49,17 @@ pub fn validate_hotkey(keys: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 本專案在 GitHub 的網址前綴;檢查更新時只允許開啟這底下的網址
+pub const PROJECT_URL: &str = "https://github.com/Rainless1125/corner-shots/";
+
+/// 是否為本專案的 GitHub 網址(Release 頁面、zip 下載連結)。
+/// 避免「開啟網址」的指令被拿來開任意網址或執行其他東西。
+pub fn is_project_url(url: &str) -> bool {
+    url.starts_with(PROJECT_URL)
+        && !url.contains("..")
+        && url.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')
+}
+
 /// 開機自啟動的登錄檔值:路徑加引號,避免含空白的路徑被誤解析。
 pub fn run_value(exe: &str) -> String {
     format!("\"{exe}\"")
@@ -92,6 +103,19 @@ mod tests {
         assert!(validate_hotkey("Ctrl+KeyA+KeyB").is_err()); // 兩個主要按鍵
         assert!(validate_hotkey("KeyA+Ctrl").is_err()); // 主要按鍵不在最後
         assert!(validate_hotkey("Ctrl++Space").is_err());
+    }
+
+    #[test]
+    fn project_url_whitelist() {
+        assert!(is_project_url("https://github.com/Rainless1125/corner-shots/releases"));
+        assert!(is_project_url("https://github.com/Rainless1125/corner-shots/releases/download/v0.6.0/corner-shots-v0.6.0-windows.zip"));
+        assert!(!is_project_url("https://github.com/Rainless1125/corner-shots.evil.com/x"));
+        assert!(!is_project_url("https://github.com/Rainless1125/corner-shots@evil.com/x"));
+        assert!(!is_project_url("https://evil.com/https://github.com/Rainless1125/corner-shots/"));
+        assert!(!is_project_url("https://github.com/Rainless1125/corner-shots/../../other/repo"));
+        assert!(!is_project_url("https://github.com/Rainless1125/corner-shots/a b"));
+        assert!(!is_project_url("https://github.com/Rainless1125/corner-shots/\"&calc"));
+        assert!(!is_project_url("file:///C:/Windows/System32/calc.exe"));
     }
 
     #[test]
