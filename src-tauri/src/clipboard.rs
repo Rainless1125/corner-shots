@@ -391,3 +391,14 @@ pub fn open_file_entry(
     crate::popup::hide(&app, popup.inner());
     Ok(())
 }
+
+/// 釘選分頁拖曳排序後,依新的 id 順序儲存。
+#[tauri::command]
+pub fn reorder_pins(app: AppHandle, clips: State<'_, SharedClips>, ids: Vec<u64>) -> Result<(), String> {
+    let changed = crate::order::apply_order(&mut clips.pins.lock().unwrap(), &ids, |p| p.id);
+    if !changed {
+        return Ok(());
+    }
+    let _ = app.emit(EVENT_CHANGED, ());
+    clips.save_pins()
+}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { useDragSort } from "./lib/useDragSort";
 
 export interface ShortcutItem {
   id: number;
@@ -58,6 +59,11 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
     () => (data ?? []).filter((s) => !q || s.name.toLowerCase().includes(q) || s.target.toLowerCase().includes(q)),
     [data, q],
   );
+
+  // 拖曳排序:搜尋中(只顯示部分項目)或正在編輯時停用
+  const sort = useDragSort(filtered, !q && !form, (ids) => {
+    invoke("reorder_shortcuts", { ids }).catch((e) => onToast(String(e)));
+  });
 
   if (!data) return null;
 
@@ -135,14 +141,15 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
       )}
       {q && data.length > 0 && filtered.length === 0 && <p className="hint">沒有符合「{query}」的捷徑</p>}
 
-      <div className="sc-list">
-        {filtered.map((s, i) => (
+      <div className="sc-list" ref={sort.listRef}>
+        {sort.sorted.map((s, i) => (
           <div
             key={s.id}
-            className={`sc-row ${s.kind === "missing" ? "is-missing" : ""}`}
-            style={{ animationDelay: `${Math.min(i, 11) * 18}ms` }}
+            {...sort.rowProps(s.id)}
+            className={`sc-row ${s.kind === "missing" ? "is-missing" : ""} ${sort.draggingId === s.id ? "is-dragging" : ""}`}
+            style={{ animationDelay: `${Math.min(i, 11) * 18}ms`, ...sort.rowProps(s.id).style }}
             title={s.kind === "missing" ? `${s.target}\n(找不到)` : s.target}
-            onClick={() => run("open_shortcut", s.id)}
+            onClick={() => { if (!sort.wasDragged()) run("open_shortcut", s.id); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ s, x: e.clientX, y: e.clientY }); }}
           >
             <KindIcon kind={s.kind} />

@@ -4,6 +4,7 @@ mod autostart;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
+mod order;
 mod filelogic;
 mod hot_corner;
 mod hotkey;
@@ -79,6 +80,7 @@ pub fn run() {
             shortcuts::add_shortcut,
             shortcuts::update_shortcut,
             shortcuts::remove_shortcut,
+            shortcuts::reorder_shortcuts,
             shortcuts::move_shortcut_up,
             shortcuts::move_shortcut_down,
             shortcuts::open_shortcut,
@@ -90,6 +92,7 @@ pub fn run() {
             clipboard::clear_clips,
             clipboard::pin_clip,
             clipboard::unpin_clip,
+            clipboard::reorder_pins,
             clipboard::list_files,
             clipboard::copy_files,
             clipboard::remove_file_entry,

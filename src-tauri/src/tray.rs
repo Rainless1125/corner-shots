@@ -19,6 +19,7 @@ impl TrayState {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let version = MenuItem::with_id(app, "version", format!("corner-shots v{}", app.package_info().version), false, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "顯示截圖", true, None::<&str>)?;
     let open_folder = MenuItem::with_id(app, "open-folder", "開啟截圖資料夾", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?;
@@ -27,7 +28,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "結束", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&show, &open_folder, &PredefinedMenuItem::separator(app)?, &settings_item, &auto, &check_update, &PredefinedMenuItem::separator(app)?, &quit],
+        &[&version, &PredefinedMenuItem::separator(app)?, &show, &open_folder, &PredefinedMenuItem::separator(app)?, &settings_item, &auto, &check_update, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
 
     app.manage(TrayState { autostart: auto.clone() });
