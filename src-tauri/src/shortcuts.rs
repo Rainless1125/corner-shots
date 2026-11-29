@@ -199,3 +199,10 @@ pub fn move_shortcut_up(app: AppHandle, store: State<'_, SharedShortcuts>, id: u
 pub fn move_shortcut_down(app: AppHandle, store: State<'_, SharedShortcuts>, id: u64) -> Result<(), String> {
     move_shortcut(app, store, id, 1)
 }
+
+/// 捷徑分頁拖曳排序後,依新的 id 順序儲存。
+#[tauri::command]
+pub fn reorder_shortcuts(app: AppHandle, store: State<'_, SharedShortcuts>, ids: Vec<u64>) -> Result<(), String> {
+    let changed = crate::order::apply_order(&mut store.items.lock().unwrap(), &ids, |s| s.id);
+    if changed { self::changed(&app, &store) } else { Ok(()) }
+}

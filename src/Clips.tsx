@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
+import { useDragSort } from "./lib/useDragSort";
 
 export interface ClipEntry { id: number; text: string; copiedMs: number }
 export interface ClipList { enabled: boolean; pins: ClipEntry[]; items: ClipEntry[] }
@@ -25,6 +26,12 @@ interface ItemProps {
   autoClose: boolean;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
+  /** 釘選分頁的拖曳排序(其他情況為 undefined) */
+  sort?: {
+    props: { "data-sort-id": number; onMouseDown: (e: React.MouseEvent) => void; style?: React.CSSProperties };
+    dragging: boolean;
+    wasDragged: () => boolean;
+  };
 }
 
 /** 星形圖示:實心表示已釘選 */
@@ -41,7 +48,7 @@ function Star({ filled }: { filled: boolean }) {
 
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, autoClose, onHover, onToast }: ItemProps) {
+function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -50,6 +57,7 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast }: ItemPro
 
   // 點擊:放回剪貼簿,顯示回饋後收起視窗(與點選截圖的行為一致),由使用者自行 Ctrl+V 貼上
   const copy = async () => {
+    if (sort?.wasDragged()) return; // 拖曳排序結束的放開,不算點擊
     cancelHover();
     try {
       await invoke("copy_clip", { id: entry.id });
@@ -82,8 +90,10 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast }: ItemPro
 
   return (
     <div
-      className={`clip ${pinned ? "is-pinned" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
-      style={{ animationDelay: `${Math.min(index, 11) * 18}ms` }}
+      data-sort-id={sort?.props["data-sort-id"]}
+      className={`clip ${pinned ? "is-pinned" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
+      style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
+      onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
       title="點擊複製"
       onClick={copy}
       onMouseEnter={() => { if (isLong(entry.text)) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
@@ -130,9 +140,17 @@ export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: Vi
     [mode, filtered],
   );
 
+  // 釘選分頁可拖曳排序;搜尋中(只顯示部分項目)時停用
+  const sort = useDragSort(mode === "pins" ? filtered : [], mode === "pins" && !q, (ids) => {
+    invoke("reorder_pins", { ids }).catch((e) => onToast(String(e)));
+  });
+
   if (!data) return null;
   const item = (c: ClipEntry, i: number) => (
-    <ClipItem key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onHover={onHover} onToast={onToast} />
+    <ClipItem
+      key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onHover={onHover} onToast={onToast}
+      sort={mode === "pins" ? { props: sort.rowProps(c.id), dragging: sort.draggingId === c.id, wasDragged: sort.wasDragged } : undefined}
+    />
   );
   const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
 
@@ -146,7 +164,7 @@ export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: Vi
         </p>
       );
     if (filtered.length === 0) return noMatch;
-    return <div className="clip-list">{filtered.map(item)}</div>;
+    return <div className="clip-list" ref={sort.listRef}>{sort.sorted.map(item)}</div>;
   }
 
   if (!data.enabled) return <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字。<br />可在系統匣 → 設定 開啟;「釘選」分頁的內容不受影響。</p>;
