@@ -37,6 +37,8 @@ export function UpdateCard() {
       const current = versionRef.current || (await getVersion());
       const res = await fetch(LATEST_API, { headers: { Accept: "application/vnd.github+json" }, signal: ctrl.signal, cache: "no-store" });
       if (res.status === 403 || res.status === 429) throw new Error("GitHub 暫時限制查詢次數,請過幾分鐘再試");
+      // 私人倉庫對未登入的查詢會回 404;尚未發佈任何正式版時也是 404
+      if (res.status === 404) throw new Error("找不到版本資訊:倉庫可能是私人的,或尚未發佈正式版。請改用下方按鈕開啟 Releases 頁面(需登入 GitHub)");
       if (!res.ok) throw new Error(`GitHub 回應錯誤(${res.status})`);
       const release = pickRelease(await res.json());
       if (!release) throw new Error("無法解讀最新版本資訊");
