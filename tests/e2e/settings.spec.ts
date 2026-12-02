@@ -1,0 +1,63 @@
+import { test, expect } from "./fixtures";
+
+const LATEST = "https://api.github.com/repos/Rainless1125/corner-shots/releases/latest";
+const release = (tag: string) => ({
+  tag_name: tag,
+  html_url: `https://github.com/Rainless1125/corner-shots/releases/tag/${tag}`,
+  published_at: "2026-12-05T08:00:00Z",
+  assets: [{ name: `corner-shots-${tag}-windows.zip`, browser_download_url: `https://github.com/Rainless1125/corner-shots/releases/download/${tag}/corner-shots-${tag}-windows.zip` }],
+});
+
+test("快捷鍵錄製:只有 Shift 會被拒絕;合法組合正確錄製,並在錄製前後暫停/恢復快捷鍵", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  const card = page.locator(".card", { hasText: "視窗與快捷鍵" });
+  await card.locator('input[role="switch"]').click();
+  await page.locator(".hotkey-rec").click();
+  await page.keyboard.press("Shift+KeyA");
+  await expect(card.locator(".msg.error")).toContainText("至少要包含 Ctrl、Alt 或 Win");
+  await page.keyboard.press("Control+Alt+KeyK");
+  await expect(page.locator(".hotkey-rec")).toHaveText("Ctrl + Alt + K");
+  expect(await app.calls(/hotkey/)).toEqual(["suspend_hotkey", "resume_hotkey"]);
+});
+
+test("儲存設定:送出關閉方式與快捷鍵", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  await page.locator(".seg button", { hasText: "點選 × 關閉" }).click();
+  await page.getByRole("button", { name: "儲存" }).click();
+  const [save] = await app.calls(/save_settings/);
+  expect(save).toContain('"popup":{"closeMode":"button"}');
+  expect(save).toContain('"hotkey":{"enabled":false,"keys":"Ctrl+Alt+Space"}');
+});
+
+test("沒按「檢查更新」時不會連網", async ({ app, page }) => {
+  const external: string[] = [];
+  page.on("request", (r) => { if (!r.url().startsWith("http://localhost") && !r.url().startsWith("data:")) external.push(r.url()); });
+  await app.open({}, "/?view=settings");
+  await page.waitForTimeout(800);
+  await page.goto("/");
+  await page.waitForTimeout(800);
+  expect(external).toEqual([]);
+});
+
+for (const [name, handler, expected] of [
+  ["有新版本", (r: any) => r.fulfill({ json: release("v9.9.9") }), "有新版本 v9.9.9"],
+  ["已是最新", (r: any) => r.fulfill({ json: release("v0.7.0") }), "已是最新版本"],
+  ["私人倉庫或未發佈(404)", (r: any) => r.fulfill({ status: 404, json: { message: "Not Found" } }), "找不到版本資訊"],
+  ["連不上 GitHub", (r: any) => r.abort("connectionrefused"), "無法連線到 GitHub"],
+] as const) {
+  test(`檢查更新:${name}`, async ({ app, page }) => {
+    await page.route(LATEST, handler);
+    await app.open({ version: "0.7.0" }, "/?view=settings");
+    await page.getByRole("button", { name: "檢查更新" }).click();
+    await expect(page.locator(".card", { hasText: "關於與更新" })).toContainText(expected);
+  });
+}
+
+test("有新版本時,「下載 zip」只開啟本專案的 zip 下載網址", async ({ app, page }) => {
+  await page.route(LATEST, (r) => r.fulfill({ json: release("v9.9.9") }));
+  await app.open({ version: "0.7.0" }, "/?view=settings&check=1"); // 從系統匣開啟時自動檢查
+  await page.getByRole("button", { name: "下載 zip" }).click();
+  expect(await app.calls(/open_project_url/)).toEqual([
+    'open_project_url {"url":"https://github.com/Rainless1125/corner-shots/releases/download/v9.9.9/corner-shots-v9.9.9-windows.zip"}',
+  ]);
+});

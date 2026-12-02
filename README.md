@@ -59,6 +59,15 @@ npm install
 npm run tauri dev
 ```
 
+## 測試
+```
+npm run test:unit                  # 前端純邏輯(Node.js 內建測試工具)
+npm run build && npm run test:e2e  # 介面測試(Playwright,模擬 Tauri 後端)
+cd src-tauri && cargo test         # Rust 單元測試
+```
+介面測試在一般瀏覽器中執行前端,後端以 `tests/e2e/fixtures.ts` 模擬,不需要 Windows。
+第一次執行前需安裝瀏覽器:`npx playwright install chromium`。
+
 ## 打包
 ```
 npm run tauri build -- --no-bundle
