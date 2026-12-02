@@ -4,6 +4,8 @@ mod autostart;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
+mod colorlogic;
+mod colorpick;
 mod notelogic;
 mod notes;
 mod order;
@@ -71,6 +73,7 @@ pub fn run() {
             actions::copy_image,
             actions::copy_path,
             actions::copy_text,
+            colorpick::pick_screen_color,
             actions::start_drag,
             actions::start_drag_files,
             actions::reveal_shot,
