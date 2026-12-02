@@ -12,7 +12,7 @@ import { NotesView, type NoteItem } from "./Notes";
 type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes";
 const TABS: { id: Tab; label: string }[] = [
   { id: "shots", label: "截圖" },
-  { id: "clips", label: "剪貼簿" },
+  { id: "clips", label: "剪貼" },
   { id: "pins", label: "釘選" },
   { id: "files", label: "檔案" },
   { id: "shortcuts", label: "捷徑" },

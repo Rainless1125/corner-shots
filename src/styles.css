@@ -173,7 +173,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .settings footer .msg { flex: 1; font-size: 12px; color: var(--text-dim); }
 .msg.ok { color: #3fb950 !important; } .msg.error { color: #f85149 !important; }
 
-/* ---------- 分頁切換(截圖 / 剪貼簿) ---------- */
+/* ---------- 分頁切換(截圖 / 剪貼 / 釘選 / 檔案 / 捷徑 / 便條) ---------- */
 .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--chip); }
 .tabs button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--text-dim);
@@ -184,7 +184,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .tabs button.on { color: var(--text); background: var(--chip-hover); box-shadow: 0 1px 2px var(--shadow); }
 .theme-btn.danger { background: rgba(196, 43, 28, 0.85); color: #fff; }
 
-/* ---------- 剪貼簿清單 ---------- */
+/* ---------- 剪貼清單 ---------- */
 .clip-list { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .clip {
   position: relative; padding: 8px 30px 6px 10px; border-radius: 6px; background: var(--chip);

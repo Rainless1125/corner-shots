@@ -3,7 +3,7 @@ import { test, expect, now } from "./fixtures";
 test("六個分頁都在,切換後會記住上次的分頁", async ({ app, page }) => {
   await app.open({ tab: "shots" });
   await app.show();
-  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼簿", "釘選", "檔案", "捷徑", "便條"]);
+  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼", "釘選", "檔案", "捷徑", "便條"]);
   await page.getByRole("tab", { name: "捷徑" }).click();
   await expect(page.locator(".search input")).toHaveAttribute("placeholder", "搜尋捷徑");
   expect(await page.evaluate(() => localStorage.getItem("corner-shots.tab"))).toBe("shortcuts");
