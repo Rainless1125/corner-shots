@@ -79,3 +79,50 @@ test("Esc:先清空算式,空白時再按一次收起視窗", async ({ app, page
   await input.press("Escape");
   expect(await app.calls(/hide_popup/)).toEqual(["hide_popup"]);
 });
+
+test("工具小分頁:計算機 / 螢幕取色,會記住上次選的", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await expect(page.locator(".tool-tabs button")).toHaveText(["計算機", "螢幕取色"]);
+  await expect(page.getByLabel("算式", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "螢幕取色" }).click();
+  await expect(page.getByRole("button", { name: "從螢幕取色" })).toBeVisible();
+  await page.reload();
+  await app.show("button");
+  await expect(page.getByRole("tab", { name: "螢幕取色" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("螢幕取色:取到的顏色列在最近,可分別複製 HEX 與 RGB,同色不重複", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await page.getByRole("tab", { name: "螢幕取色" }).click();
+  const btn = page.getByRole("button", { name: "從螢幕取色" });
+  await btn.click();
+  expect(await app.calls(/pick_screen_color/)).toEqual(["pick_screen_color"]);
+  await expect(btn).toBeDisabled(); // 取色中
+  // 後端:複製色碼後送出結果,再重新顯示視窗
+  await app.emit("color-picked", { hex: "#4CC2FF", r: 76, g: 194, b: 255 });
+  await app.show("button");
+  await expect(btn).toBeEnabled();
+  await expect(page.locator(".toast")).toHaveText("已複製 #4CC2FF");
+  await expect(page.locator(".color-list li")).toHaveCount(1);
+  await expect(page.locator(".swatch").first()).toHaveCSS("background-color", "rgb(76, 194, 255)");
+  await page.getByRole("button", { name: "rgb(76, 194, 255)" }).click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"rgb(76, 194, 255)"}');
+  await page.getByRole("button", { name: "#4CC2FF" }).click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"#4CC2FF"}');
+
+  await app.emit("color-picked", { hex: "#1B1B1F", r: 27, g: 27, b: 31 });
+  await app.emit("color-picked", { hex: "#4CC2FF", r: 76, g: 194, b: 255 });
+  await expect(page.locator(".color-list li button:first-of-type")).toHaveText(["#4CC2FF", "#1B1B1F"]);
+  await page.getByRole("button", { name: "清除" }).click();
+  await expect(page.locator(".color-list li")).toHaveCount(0);
+});
+
+test("螢幕取色失敗時顯示原因", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await page.getByRole("tab", { name: "螢幕取色" }).click();
+  await app.emit("color-pick-failed", "無法擷取螢幕畫面");
+  await expect(page.locator(".toast")).toHaveText("無法擷取螢幕畫面");
+});

@@ -67,6 +67,8 @@ pub struct PopupState {
     hold: AtomicBool,
     /// 最近一次前端回報的主題是否為淺色(預設 false = 深色),每次彈出時用來重新套用毛玻璃染色
     light: AtomicBool,
+    /// 螢幕取色中:熱角、快捷鍵都不顯示視窗,避免蓋住取色畫面或被截進去
+    picking: AtomicBool,
 }
 
 pub type SharedPopup = Arc<PopupState>;
@@ -82,6 +84,15 @@ impl PopupState {
 
     pub fn is_visible(&self) -> bool {
         self.visible.load(Ordering::SeqCst)
+    }
+
+    /// 開始取色;已經在取色中則回傳 false
+    pub fn begin_picking(&self) -> bool {
+        !self.picking.swap(true, Ordering::SeqCst)
+    }
+
+    pub fn end_picking(&self) {
+        self.picking.store(false, Ordering::SeqCst);
     }
 }
 
@@ -100,7 +111,7 @@ pub fn setup_window(app: &AppHandle) {
 
 /// 定位後在不搶焦點的情況下顯示。熱角觸發時會略過全螢幕程式。
 pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload, source: ShowSource) {
-    if popup.visible.load(Ordering::SeqCst) {
+    if popup.visible.load(Ordering::SeqCst) || popup.picking.load(Ordering::SeqCst) {
         return;
     }
     if source == ShowSource::HotCorner && platform::fullscreen_app_active() {
