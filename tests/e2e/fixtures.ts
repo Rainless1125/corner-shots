@@ -9,7 +9,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
 export interface MockData {
-  tab?: "shots" | "clips" | "pins" | "files" | "shortcuts";
+  tab?: "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes";
   version?: string;
   shots?: { id: string; path: string; name: string; modifiedMs: number }[];
   clipboardEnabled?: boolean;
@@ -17,6 +17,7 @@ export interface MockData {
   pins?: { id: number; text: string; copiedMs: number }[];
   files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
+  notes?: { id: number; text: string; updatedMs: number }[];
   settings?: Record<string, unknown>;
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
@@ -76,6 +77,28 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail">> & { tab: str
         case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips });
         case "list_files": return copy(st.files);
         case "list_shortcuts": return copy(st.shortcuts);
+        case "list_notes":
+          return copy(st.notes.map((n) => ({ ...n, title: (n.text.split("\n").map((l) => l.trim()).find(Boolean) ?? "") })));
+        case "create_note": {
+          const id = nextId++;
+          st.notes.unshift({ id, text: "", updatedMs: Date.now() });
+          changed("notes-changed");
+          return id;
+        }
+        case "update_note": {
+          const n = st.notes.find((x) => x.id === args.id);
+          if (n) { n.text = String(args.text); n.updatedMs = Date.now(); }
+          changed("notes-changed");
+          return;
+        }
+        case "delete_note": st.notes = st.notes.filter((x) => x.id !== args.id); changed("notes-changed"); return;
+        case "discard_note_if_blank": {
+          const before = st.notes.length;
+          st.notes = st.notes.filter((x) => !(x.id === args.id && !x.text.trim()));
+          if (st.notes.length !== before) changed("notes-changed");
+          return;
+        }
+        case "reorder_notes": st.notes = reorder(st.notes, args.ids as number[]); changed("notes-changed"); return;
         case "copy_files": return (args.ids as number[]).length;
         case "pin_clip": {
           const i = st.clips.findIndex((c) => c.id === args.id);
@@ -129,6 +152,7 @@ export class App {
       pins: data.pins ?? [],
       files: data.files ?? [],
       shortcuts: data.shortcuts ?? [],
+      notes: data.notes ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
       fail: data.fail ?? {},
     };
