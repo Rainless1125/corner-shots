@@ -76,13 +76,13 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
     invoke("remove_clip", { id: entry.id }).catch((err) => onToast(String(err)));
   };
 
-  // 釘選 / 取消釘選:釘選的項目移到「釘選」分頁並存到 data\pins.json;取消後移回剪貼簿分頁
+  // 釘選 / 取消釘選:釘選的項目移到「釘選」分頁並存到 data\pins.json;取消後移回剪貼分頁
   const togglePin = async (e: React.MouseEvent) => {
     e.stopPropagation();
     cancelHover();
     try {
       await invoke(pinned ? "unpin_clip" : "pin_clip", { id: entry.id });
-      onToast(pinned ? "已取消釘選,移回「剪貼簿」" : "已釘選,移到「釘選」分頁", "info");
+      onToast(pinned ? "已取消釘選,移回「剪貼」分頁" : "已釘選,移到「釘選」分頁", "info");
     } catch (err) {
       onToast(String(err));
     }
@@ -108,7 +108,7 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
       <div className="clip-actions">
         <button
           className={`clip-btn pin ${pinned ? "on" : ""}`}
-          title={pinned ? "取消釘選(移回剪貼簿)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
+          title={pinned ? "取消釘選(移回「剪貼」分頁)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
           aria-label={pinned ? "取消釘選" : "釘選"}
           aria-pressed={pinned}
           onClick={togglePin}
@@ -122,7 +122,7 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
 }
 
 interface ViewProps {
-  /** history:剪貼簿分頁(一般歷史,依日期分組);pins:釘選分頁(依釘選先後) */
+  /** history:剪貼分頁(一般歷史,依日期分組);pins:釘選分頁(依釘選先後) */
   mode: "history" | "pins";
   data: ClipList | null;
   query: string;
@@ -159,7 +159,7 @@ export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: Vi
       return (
         <p className="hint">
           還沒有釘選的文字。<br />
-          在「剪貼簿」分頁滑過一筆內容,按 ☆ 就能釘選到這裡。<br />
+          在「剪貼」分頁滑過一筆內容,按 ☆ 就能釘選到這裡。<br />
           釘選的內容會保存下來,重開程式後仍在。
         </p>
       );

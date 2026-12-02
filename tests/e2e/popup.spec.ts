@@ -1,29 +1,34 @@
 import { test, expect, now } from "./fixtures";
 
-test("五個分頁都在,切換後會記住上次的分頁", async ({ app, page }) => {
+test("六個分頁都在,切換後會記住上次的分頁", async ({ app, page }) => {
   await app.open({ tab: "shots" });
   await app.show();
-  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼簿", "釘選", "檔案", "捷徑"]);
+  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼", "釘選", "檔案", "捷徑", "便條"]);
   await page.getByRole("tab", { name: "捷徑" }).click();
   await expect(page.locator(".search input")).toHaveAttribute("placeholder", "搜尋捷徑");
   expect(await page.evaluate(() => localStorage.getItem("corner-shots.tab"))).toBe("shortcuts");
 });
 
-test("標題列:五個分頁 + 清除 + 主題 + × 不會溢出,筆數維持單行", async ({ app, page }) => {
+test("標題列與搜尋列:六個分頁、主題、× 與筆數、清除都不會溢出,筆數維持單行且不被截斷", async ({ app, page }) => {
   const files = Array.from({ length: 50 }, (_, i) => ({
     id: i, path: `C:\\a\\${i}.txt`, name: `${i}.txt`, dir: "C:\\a", isDir: false, exists: true, copiedMs: now(),
   }));
   await app.open({ tab: "files", files });
   await app.show("button");
-  const header = page.locator("header");
-  const { scroll, client } = await header.evaluate((h) => ({ scroll: h.scrollWidth, client: h.clientWidth }));
-  expect(scroll).toBeLessThanOrEqual(client);
+  await expect(page.locator(".tabs button")).toHaveCount(6);
+  for (const sel of ["header", ".search-row", ".tabs"]) {
+    const { scroll, client } = await page.locator(sel).evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(scroll, sel).toBeLessThanOrEqual(client);
+  }
+  // 每個分頁名稱都完整顯示(沒有被擠到截斷)
+  const clippedTabs = await page.locator(".tabs button").evaluateAll((bs) => bs.filter((b) => b.scrollWidth > b.clientWidth).length);
+  expect(clippedTabs).toBe(0);
   await expect(page.locator(".count")).toHaveText("50 個");
   const count = (await page.locator(".count").boundingBox())!;
   expect(count.height).toBeLessThan(24); // 單行
-  // 沒有被截斷成「50…」
   const clipped = await page.locator(".count").evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(clipped).toBe(false);
+  await expect(page.getByRole("button", { name: "清除" })).toBeVisible();
 });
 
 test("搜尋框聚焦時允許取得焦點並暫停自動收起,離開後恢復", async ({ app, page }) => {

@@ -4,6 +4,8 @@ mod autostart;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
+mod notelogic;
+mod notes;
 mod order;
 mod filelogic;
 mod hot_corner;
@@ -43,6 +45,7 @@ pub fn run() {
     let library = library::Library::new(loaded.library);
     let clips = clipboard::ClipHistory::new(loaded.clipboard);
     let shortcut_store = shortcuts::ShortcutStore::load();
+    let note_store = notes::NoteStore::load();
 
     tauri::Builder::default()
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
@@ -58,6 +61,7 @@ pub fn run() {
         .manage(library.clone())
         .manage(clips.clone())
         .manage(shortcut_store)
+        .manage(note_store)
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
             popup::hide_popup,
@@ -86,6 +90,13 @@ pub fn run() {
             shortcuts::open_shortcut,
             shortcuts::reveal_shortcut,
             shortcuts::copy_shortcut_target,
+            notes::list_notes,
+            notes::create_note,
+            notes::update_note,
+            notes::delete_note,
+            notes::discard_note_if_blank,
+            notes::reorder_notes,
+            notes::copy_note,
             clipboard::list_clipboard,
             clipboard::copy_clip,
             clipboard::remove_clip,

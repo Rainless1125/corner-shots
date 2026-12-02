@@ -7,23 +7,25 @@ import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
 import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
+import { NotesView, type NoteItem } from "./Notes";
 
-type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts";
+type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes";
 const TABS: { id: Tab; label: string }[] = [
   { id: "shots", label: "截圖" },
-  { id: "clips", label: "剪貼簿" },
+  { id: "clips", label: "剪貼" },
   { id: "pins", label: "釘選" },
   { id: "files", label: "檔案" },
   { id: "shortcuts", label: "捷徑" },
+  { id: "notes", label: "便條" },
 ];
 const TAB_KEY = "corner-shots.tab";
 const loadTab = (): Tab => {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" ? t : "shots";
+    return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" || t === "notes" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條" };
 
 /** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -160,6 +162,10 @@ export default function App() {
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const [shortcuts, setShortcuts] = useState<ShortcutItem[] | null>(null);
   const [dropActive, setDropActive] = useState(false);
+  const [notes, setNotes] = useState<NoteItem[] | null>(null);
+  const reloadNotes = useCallback(() => {
+    invoke<NoteItem[]>("list_notes").then(setNotes).catch(() => setNotes(null));
+  }, []);
   const reloadShortcuts = useCallback(() => {
     invoke<ShortcutItem[]>("list_shortcuts").then(setShortcuts).catch(() => setShortcuts(null));
   }, []);
@@ -227,6 +233,7 @@ export default function App() {
         reload();
         reloadClips();
         reloadShortcuts();
+        reloadNotes();
         setShown(true);
       }),
       listen("popup-hiding", () => {
@@ -234,14 +241,15 @@ export default function App() {
         setPreview(null);
         setConfirmClear(false);
         setShotMenu(null);
-        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setQuery(""); }, 300);
+        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setNotes(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
       listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
       listen("shortcuts-changed", () => setShown((s) => { if (s) reloadShortcuts(); return s; })),
+      listen("notes-changed", () => setShown((s) => { if (s) reloadNotes(); return s; })),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, reloadClips, reloadShortcuts, theme]);
+  }, [reload, reloadClips, reloadShortcuts, reloadNotes, theme]);
 
   // 從檔案總管把資料夾/檔案拖進「捷徑」分頁即新增(其他分頁不處理)
   const tabRef = useRef(tab);
@@ -290,26 +298,6 @@ export default function App() {
             </button>
           ))}
         </div>
-        <span className="count">
-          {tab === "shots"
-            ? (data?.exists ? `${total} 張` : "")
-            : tab === "clips"
-              ? (clips?.enabled ? `${clips.items.length} 筆` : "")
-              : tab === "pins"
-                ? (clips ? `${clips.pins.length} 筆` : "")
-                : tab === "files"
-                  ? (clips?.enabled && files ? `${files.length} 個` : "")
-                  : (shortcuts ? `${shortcuts.length} 個` : "")}
-        </span>
-        {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
-          <button
-            className={`theme-btn ${confirmClear ? "danger" : ""}`}
-            onClick={clearClips}
-            title={tab === "files" ? "清空檔案清單(不會刪除任何檔案)" : "清除剪貼簿歷史(「釘選」分頁的內容會保留)"}
-          >
-            {confirmClear ? "確定清除?" : "清除"}
-          </button>
-        )}
         <button className="icon-btn" onClick={() => setTheme(NEXT_THEME[theme])} title={`主題:${THEME_LABEL[theme]}(點擊切換)`} aria-label={`主題:${THEME_LABEL[theme]}`}>
           <ThemeIcon theme={theme} />
         </button>
@@ -321,6 +309,7 @@ export default function App() {
           </button>
         )}
       </header>
+      <div className="search-row">
       <label className="search">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -336,6 +325,29 @@ export default function App() {
           onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); (e.target as HTMLInputElement).blur(); invoke("hide_popup"); } }}
         />
       </label>
+        <span className="count">
+          {tab === "shots"
+            ? (data?.exists ? `${total} 張` : "")
+            : tab === "clips"
+              ? (clips?.enabled ? `${clips.items.length} 筆` : "")
+              : tab === "pins"
+                ? (clips ? `${clips.pins.length} 筆` : "")
+                : tab === "files"
+                  ? (clips?.enabled && files ? `${files.length} 個` : "")
+                  : tab === "shortcuts"
+                    ? (shortcuts ? `${shortcuts.length} 個` : "")
+                    : (notes ? `${notes.length} 張` : "")}
+        </span>
+        {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
+          <button
+            className={`theme-btn ${confirmClear ? "danger" : ""}`}
+            onClick={clearClips}
+            title={tab === "files" ? "清空檔案清單(不會刪除任何檔案)" : "清除剪貼簿歷史(「釘選」分頁的內容會保留)"}
+          >
+            {confirmClear ? "確定清除?" : "清除"}
+          </button>
+        )}
+      </div>
 
       {tab === "shots" && data && !data.exists && <p className="hint">找不到資料夾<br /><code>{data.folder}</code></p>}
       {tab === "shots" && data?.exists && data.items.length === 0 && <p className="hint">資料夾內還沒有圖片</p>}
@@ -357,7 +369,9 @@ export default function App() {
                 </div>
               </section>
             ))
-          : tab === "shortcuts" ? (
+          : tab === "notes" ? (
+            <NotesView data={notes} query={query} onToast={showToast} onInputFocus={searchFocus} />
+          ) : tab === "shortcuts" ? (
             <ShortcutsView data={shortcuts} query={query} dropActive={dropActive} onToast={showToast} onInputFocus={searchFocus} />
           ) : tab === "files" ? (
             <FilesView data={files} enabled={!!clips?.enabled} query={query} autoClose={closeMode === "leave"} onToast={showToast} />
