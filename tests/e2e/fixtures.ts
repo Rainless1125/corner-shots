@@ -9,7 +9,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
 export interface MockData {
-  tab?: "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes";
+  tab?: "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes" | "tools";
   version?: string;
   shots?: { id: string; path: string; name: string; modifiedMs: number }[];
   clipboardEnabled?: boolean;

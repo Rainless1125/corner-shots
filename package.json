@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "test:unit": "node --test tests/unit/version.test.ts tests/unit/group.test.ts",
+    "test:unit": "node --test tests/unit/version.test.ts tests/unit/group.test.ts tests/unit/calc.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

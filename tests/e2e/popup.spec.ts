@@ -1,21 +1,21 @@
 import { test, expect, now } from "./fixtures";
 
-test("六個分頁都在,切換後會記住上次的分頁", async ({ app, page }) => {
+test("七個分頁都在,切換後會記住上次的分頁", async ({ app, page }) => {
   await app.open({ tab: "shots" });
   await app.show();
-  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼", "釘選", "檔案", "捷徑", "便條"]);
+  await expect(page.locator(".tabs button")).toHaveText(["截圖", "剪貼", "釘選", "檔案", "捷徑", "便條", "工具"]);
   await page.getByRole("tab", { name: "捷徑" }).click();
   await expect(page.locator(".search input")).toHaveAttribute("placeholder", "搜尋捷徑");
   expect(await page.evaluate(() => localStorage.getItem("corner-shots.tab"))).toBe("shortcuts");
 });
 
-test("標題列與搜尋列:六個分頁、主題、× 與筆數、清除都不會溢出,筆數維持單行且不被截斷", async ({ app, page }) => {
+test("標題列與搜尋列:七個分頁、主題、× 與筆數、清除都不會溢出,筆數維持單行且不被截斷", async ({ app, page }) => {
   const files = Array.from({ length: 50 }, (_, i) => ({
     id: i, path: `C:\\a\\${i}.txt`, name: `${i}.txt`, dir: "C:\\a", isDir: false, exists: true, copiedMs: now(),
   }));
   await app.open({ tab: "files", files });
   await app.show("button");
-  await expect(page.locator(".tabs button")).toHaveCount(6);
+  await expect(page.locator(".tabs button")).toHaveCount(7);
   for (const sel of ["header", ".search-row", ".tabs"]) {
     const { scroll, client } = await page.locator(sel).evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
     expect(scroll, sel).toBeLessThanOrEqual(client);

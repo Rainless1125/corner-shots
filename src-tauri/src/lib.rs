@@ -70,6 +70,7 @@ pub fn run() {
             library::list_screenshots,
             actions::copy_image,
             actions::copy_path,
+            actions::copy_text,
             actions::start_drag,
             actions::start_drag_files,
             actions::reveal_shot,
