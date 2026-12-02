@@ -1,0 +1,177 @@
+/**
+ * 介面測試的共用工具:模擬 Tauri 後端(IPC),讓前端在一般瀏覽器裡執行。
+ *
+ * - 每個測試用 `data` 描述初始資料;常見指令(新增、刪除、排序、釘選…)會照實改變模擬狀態,
+ *   並送出對應的變更事件,讓畫面像真的程式一樣更新。
+ * - `calls()` 取得前端呼叫過的指令,用來驗證「送出了什麼」。
+ * - `show()` 模擬視窗彈出;`emit()` 模擬後端事件。
+ */
+import { test as base, expect, type Page } from "@playwright/test";
+
+export interface MockData {
+  tab?: "shots" | "clips" | "pins" | "files" | "shortcuts";
+  version?: string;
+  shots?: { id: string; path: string; name: string; modifiedMs: number }[];
+  clipboardEnabled?: boolean;
+  clips?: { id: number; text: string; copiedMs: number }[];
+  pins?: { id: number; text: string; copiedMs: number }[];
+  files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
+  shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
+  settings?: Record<string, unknown>;
+  /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
+  fail?: Record<string, string>;
+}
+
+const DEFAULT_SETTINGS = {
+  library: { folder: "C:\\Users\\me\\Pictures\\Screenshots", maxItems: 60 },
+  hotCorner: { corner: "bottom-right", edgePx: 5, dwellMs: 250 },
+  clipboard: { enabled: true, maxItems: 50 },
+  popup: { closeMode: "leave" },
+  hotkey: { enabled: false, keys: "Ctrl+Alt+Space" },
+  autostart: false,
+};
+
+/** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
+function installMock(data: Required<Omit<MockData, "tab" | "fail">> & { tab: string; fail: Record<string, string> }) {
+  const w = window as unknown as Record<string, unknown>;
+  const handlers: Record<string, number> = {};
+  const calls: string[] = [];
+  const st = data;
+  let nextId = 1000;
+
+  const emit = (event: string, payload: unknown = null) => {
+    const id = handlers[event];
+    const cb = id !== undefined ? (w["_" + id] as ((e: unknown) => void) | undefined) : undefined;
+    if (cb) cb({ event, id: 0, payload });
+  };
+  const changed = (event: string) => setTimeout(() => emit(event), 0);
+  // 跟真正的後端一樣,每次都傳回新的資料(若傳回同一個陣列,React 會認為沒有變化而不重繪)
+  const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+  const reorder = <T extends { id: number }>(list: T[], ids: number[]) =>
+    ids.map((id) => list.find((x) => x.id === id)).filter((x): x is T => !!x).concat(list.filter((x) => !ids.includes(x.id)));
+
+  w.__mock = { calls, emit, state: st };
+  w.__TAURI_INTERNALS__ = {
+    transformCallback: (cb: unknown) => {
+      const id = Math.floor(Math.random() * 1e9);
+      w["_" + id] = cb;
+      return id;
+    },
+    convertFileSrc: (path: string, protocol: string) => `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="190"><rect width="300" height="190" fill="#3b82f6"/><text x="10" y="30">${protocol}:${path}</text></svg>`,
+    )}`,
+    invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "plugin:event|listen") {
+        handlers[args.event as string] = args.handler as number;
+        return 0;
+      }
+      if (cmd === "plugin:event|unlisten") return 0;
+      calls.push(Object.keys(args).length ? `${cmd} ${JSON.stringify(args)}` : cmd);
+      if (st.fail[cmd]) throw st.fail[cmd];
+      switch (cmd) {
+        case "plugin:app|version": return st.version;
+        case "get_settings": return st.settings;
+        case "set_vibrancy": return true;
+        case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
+        case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips });
+        case "list_files": return copy(st.files);
+        case "list_shortcuts": return copy(st.shortcuts);
+        case "copy_files": return (args.ids as number[]).length;
+        case "pin_clip": {
+          const i = st.clips.findIndex((c) => c.id === args.id);
+          st.pins.push(...st.clips.splice(i, 1));
+          changed("clipboard-changed");
+          return;
+        }
+        case "unpin_clip": {
+          const i = st.pins.findIndex((c) => c.id === args.id);
+          st.clips.unshift(...st.pins.splice(i, 1));
+          changed("clipboard-changed");
+          return;
+        }
+        case "clear_clips": st.clips = []; changed("clipboard-changed"); return;
+        case "clear_files": st.files = []; changed("clipboard-changed"); return;
+        case "reorder_pins": st.pins = reorder(st.pins, args.ids as number[]); changed("clipboard-changed"); return;
+        case "add_shortcut": {
+          const target = String(args.target).trim().replace(/^"(.*)"$/, "$1");
+          if (!/^([A-Za-z]:|\\\\|https?:\/\/|www\.)/i.test(target)) throw "請輸入完整路徑(例如 C:\\資料夾 或 \\\\伺服器\\共用),或 http/https 網址";
+          const name = String(args.name) || target.split(/[\\/]/).filter(Boolean).pop() || target;
+          st.shortcuts.push({ id: nextId++, name, target, kind: /^https?:/i.test(target) ? "url" : "folder" });
+          changed("shortcuts-changed");
+          return;
+        }
+        case "update_shortcut": {
+          const s = st.shortcuts.find((x) => x.id === args.id);
+          if (s) { s.name = String(args.name); s.target = String(args.target); }
+          changed("shortcuts-changed");
+          return;
+        }
+        case "remove_shortcut": st.shortcuts = st.shortcuts.filter((x) => x.id !== args.id); changed("shortcuts-changed"); return;
+        case "reorder_shortcuts": st.shortcuts = reorder(st.shortcuts, args.ids as number[]); changed("shortcuts-changed"); return;
+        default: return 0;
+      }
+    },
+  };
+  try { localStorage.setItem("corner-shots.tab", st.tab); } catch { /* ignore */ }
+}
+
+export class App {
+  constructor(readonly page: Page) {}
+
+  /** 開啟彈出視窗(或 ?view=settings 設定視窗),注入模擬資料 */
+  async open(data: MockData = {}, path = "/") {
+    const full = {
+      tab: data.tab ?? "shots",
+      version: data.version ?? "0.7.0",
+      shots: data.shots ?? [],
+      clipboardEnabled: data.clipboardEnabled ?? true,
+      clips: data.clips ?? [],
+      pins: data.pins ?? [],
+      files: data.files ?? [],
+      shortcuts: data.shortcuts ?? [],
+      settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
+      fail: data.fail ?? {},
+    };
+    await this.page.addInitScript(installMock, full);
+    await this.page.goto(path);
+  }
+
+  /** 模擬後端彈出視窗 */
+  async show(closeMode: "leave" | "button" = "leave") {
+    await this.emit("popup-shown", { closeMode });
+    await expect(this.page.locator("main.panel.is-shown")).toBeVisible();
+  }
+
+  emit(event: string, payload: unknown = null) {
+    return this.page.evaluate(([e, p]) => (window as any).__mock.emit(e, p), [event, payload] as const);
+  }
+
+  /** 前端呼叫過的指令;可用正規表示式過濾 */
+  async calls(filter?: RegExp): Promise<string[]> {
+    const all: string[] = await this.page.evaluate(() => (window as any).__mock.calls.slice());
+    return filter ? all.filter((c) => filter.test(c)) : all;
+  }
+
+  /** 按住某一列往上/下拖曳(以列高的倍數),用來測試拖曳排序 */
+  async dragRow(selector: string, index: number, rows: number) {
+    const box = (await this.page.locator(selector).nth(index).boundingBox())!;
+    const x = box.x + 80;
+    const y = box.y + box.height / 2;
+    await this.page.mouse.move(x, y);
+    await this.page.mouse.down();
+    const dy = box.height * rows;
+    for (let i = 1; i <= 8; i++) await this.page.mouse.move(x, y + (dy * i) / 8);
+    await this.page.mouse.up();
+  }
+}
+
+export const test = base.extend<{ app: App }>({
+  app: async ({ page }, use) => {
+    await use(new App(page));
+  },
+});
+
+export { expect };
+
+/** 建立 n 筆測試資料用的小工具 */
+export const now = () => Date.now();
