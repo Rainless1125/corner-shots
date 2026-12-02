@@ -419,3 +419,36 @@ header .tabs button { flex: 1; }
 .note-text::placeholder { color: var(--text-dim); }
 .note-text::-webkit-scrollbar { width: 6px; }
 .note-text::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 3px; }
+
+/* ---------- 工具分頁:計算機 ---------- */
+.tools { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; }
+.calc h2 { position: static; display: flex; align-items: center; justify-content: space-between; }
+.calc-box { padding: 10px; border-radius: 6px; background: var(--chip); }
+.calc-input {
+  width: 100%; font: inherit; font-size: 15px; color: var(--text); background: var(--thumb-bg); padding: 7px 10px; outline: 0;
+  border: 1px solid var(--border); border-bottom: 2px solid var(--border); border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.calc-input:focus { border-bottom-color: var(--accent); }
+.calc-input::placeholder { color: var(--text-dim); font-size: 13px; }
+.calc-out { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 34px; margin-top: 8px; }
+.calc-value { min-width: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.calc-error { font-size: 13px; color: #f85149; }
+.calc-hint { font-size: 12px; color: var(--text-dim); }
+.calc-clear { font: inherit; font-size: 12px; color: var(--text-dim); background: transparent; border: 0; padding: 0 2px; cursor: pointer; }
+.calc-clear:hover { color: var(--text); text-decoration: underline; }
+.calc-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.calc-history li { display: flex; gap: 4px; }
+.calc-row {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding: 7px 10px; border: 0; border-radius: 6px;
+  background: var(--chip); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 120ms;
+  animation: thumb-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.calc-row:hover { background: var(--chip-hover); }
+.calc-expr { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calc-eq { flex: none; max-width: 60%; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calc-reuse {
+  flex: none; width: 30px; display: grid; place-items: center; border: 0; border-radius: 6px; background: var(--chip);
+  color: var(--text-dim); cursor: pointer; transition: background 120ms, color 120ms;
+}
+.calc-reuse:hover { background: var(--chip-hover); color: var(--text); }

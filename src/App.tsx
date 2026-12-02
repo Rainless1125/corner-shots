@@ -8,8 +8,9 @@ import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
 import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
 import { NotesView, type NoteItem } from "./Notes";
+import { ToolsView } from "./Tools";
 
-type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes";
+type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes" | "tools";
 const TABS: { id: Tab; label: string }[] = [
   { id: "shots", label: "截圖" },
   { id: "clips", label: "剪貼" },
@@ -17,15 +18,16 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "files", label: "檔案" },
   { id: "shortcuts", label: "捷徑" },
   { id: "notes", label: "便條" },
+  { id: "tools", label: "工具" },
 ];
 const TAB_KEY = "corner-shots.tab";
 const loadTab = (): Tab => {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" || t === "notes" ? t : "shots";
+    return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" || t === "notes" || t === "tools" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條", tools: "" };
 
 /** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -309,6 +311,7 @@ export default function App() {
           </button>
         )}
       </header>
+      {tab !== "tools" && (
       <div className="search-row">
       <label className="search">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -348,6 +351,7 @@ export default function App() {
           </button>
         )}
       </div>
+      )}
 
       {tab === "shots" && data && !data.exists && <p className="hint">找不到資料夾<br /><code>{data.folder}</code></p>}
       {tab === "shots" && data?.exists && data.items.length === 0 && <p className="hint">資料夾內還沒有圖片</p>}
@@ -369,7 +373,9 @@ export default function App() {
                 </div>
               </section>
             ))
-          : tab === "notes" ? (
+          : tab === "tools" ? (
+            <ToolsView onToast={showToast} onInputFocus={searchFocus} />
+          ) : tab === "notes" ? (
             <NotesView data={notes} query={query} onToast={showToast} onInputFocus={searchFocus} />
           ) : tab === "shortcuts" ? (
             <ShortcutsView data={shortcuts} query={query} dropActive={dropActive} onToast={showToast} onInputFocus={searchFocus} />

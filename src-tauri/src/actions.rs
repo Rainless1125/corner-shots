@@ -1,4 +1,4 @@
-//! 點選縮圖後的動作:複製圖片、複製路徑、拖曳檔案到其他程式。
+//! 點選縮圖後的動作:複製圖片、複製路徑、拖曳檔案到其他程式;以及複製一般文字。
 
 use std::thread;
 use std::time::Duration;
@@ -43,6 +43,15 @@ pub async fn copy_image(lib: State<'_, SharedLibrary>, id: String) -> Result<(),
 pub fn copy_path(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String> {
     let path = lib.path_for(&id)?.to_string_lossy().into_owned();
     with_clipboard(|c| c.set_text(path.clone()))
+}
+
+/// 複製一段文字(「工具」分頁的計算結果)。長度有上限,避免前端誤送超大內容。
+#[tauri::command]
+pub fn copy_text(text: String) -> Result<(), String> {
+    if text.is_empty() || text.len() > 4096 {
+        return Err("無法複製這段文字".into());
+    }
+    with_clipboard(|c| c.set_text(text.clone()))
 }
 
 /// 開始原生 OLE 檔案拖放(行為與檔案總管拖曳相同)。
