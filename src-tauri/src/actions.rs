@@ -45,10 +45,10 @@ pub fn copy_path(lib: State<'_, SharedLibrary>, id: String) -> Result<(), String
     with_clipboard(|c| c.set_text(path.clone()))
 }
 
-/// 複製一段文字(「工具」分頁的計算結果)。長度有上限,避免前端誤送超大內容。
+/// 複製一段文字(「工具」分頁的計算結果、色碼、OCR 辨識文字)。長度有上限,避免前端誤送超大內容。
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), String> {
-    if text.is_empty() || text.len() > 4096 {
+    if text.is_empty() || text.len() > 64 * 1024 {
         return Err("無法複製這段文字".into());
     }
     with_clipboard(|c| c.set_text(text.clone()))

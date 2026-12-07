@@ -22,20 +22,31 @@ interface PickedColor {
 
 const MAX_COLORS = 12;
 
+interface OcrItem {
+  id: number;
+  text: string;
+}
+
+const MAX_OCRS = 12;
+
 /**
- * 計算機的輸入與歷史、取過的顏色都只放在記憶體(不寫檔):切換分頁、收起視窗都還在,關閉程式後清空。
+ * 計算機的輸入與歷史、取過的顏色、辨識過的文字都只放在記憶體(不寫檔):切換分頁、收起視窗都還在,關閉程式後清空。
  * 放在模組層級,分頁切走時元件卸載也不會遺失。
  */
-const memory = { expr: "", history: [] as HistoryItem[], colors: [] as PickedColor[], nextId: 1 };
+const memory = { expr: "", history: [] as HistoryItem[], colors: [] as PickedColor[], ocrs: [] as OcrItem[], nextId: 1 };
 
-type Tool = "calc" | "color";
+type Tool = "calc" | "color" | "ocr";
 const TOOLS: { id: Tool; label: string }[] = [
   { id: "calc", label: "計算機" },
   { id: "color", label: "螢幕取色" },
+  { id: "ocr", label: "螢幕取字" },
 ];
 const TOOL_KEY = "corner-shots.tool";
 const loadTool = (): Tool => {
-  try { return localStorage.getItem(TOOL_KEY) === "color" ? "color" : "calc"; } catch { return "calc"; }
+  try {
+    const v = localStorage.getItem(TOOL_KEY);
+    return v === "color" || v === "ocr" ? v : "calc";
+  } catch { return "calc"; }
 };
 
 const rgbText = (c: { r: number; g: number; b: number }) => `rgb(${c.r}, ${c.g}, ${c.b})`;
@@ -46,7 +57,7 @@ interface Props {
   onInputFocus: (on: boolean) => void;
 }
 
-/** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色,之後的小工具也放這裡) */
+/** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色、螢幕取字,之後的小工具也放這裡) */
 export function ToolsView(props: Props) {
   const [tool, setTool] = useState<Tool>(loadTool);
   const choose = (t: Tool) => {
@@ -62,7 +73,7 @@ export function ToolsView(props: Props) {
           </button>
         ))}
       </div>
-      {tool === "calc" ? <Calculator {...props} /> : <ColorPicker onToast={props.onToast} />}
+      {tool === "calc" ? <Calculator {...props} /> : tool === "color" ? <ColorPicker onToast={props.onToast} /> : <ScreenOcr onToast={props.onToast} />}
     </div>
   );
 }
@@ -227,6 +238,73 @@ function ColorPicker({ onToast }: Pick<Props, "onToast">) {
                 <span className="swatch" style={{ background: c.hex }} aria-hidden="true" />
                 <button className="color-code" onClick={() => copy(c.hex)} title="複製 HEX">{c.hex}</button>
                 <button className="color-code" onClick={() => copy(rgbText(c))} title="複製 RGB">{rgbText(c)}</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** 螢幕取字:按下後視窗暫時收起,在螢幕上拖曳框選區域進行離線文字辨識,結果自動複製 */
+function ScreenOcr({ onToast }: Pick<Props, "onToast">) {
+  const [items, setItems] = useState(memory.ocrs);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { memory.ocrs = items; }, [items]);
+  useEffect(() => {
+    const subs = [
+      listen<{ text: string }>("ocr-picked", (e) => {
+        const text = e.payload.text;
+        const item = { id: memory.nextId++, text };
+        setItems((xs) => [item, ...xs.filter((x) => x.text !== text)].slice(0, MAX_OCRS));
+        onToast(`已複製辨識文字(${[...text].length} 字)`, "info");
+      }),
+      listen<string>("ocr-failed", (e) => onToast(String(e.payload))),
+      listen("popup-shown", () => setBusy(false)),
+    ];
+    return () => subs.forEach((s) => s.then((f) => f()));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pick = () => {
+    setBusy(true);
+    invoke("pick_screen_ocr").catch((e) => { setBusy(false); onToast(String(e)); });
+  };
+
+  const copy = async (text: string) => {
+    try {
+      await invoke("copy_text", { text });
+      onToast("已複製", "info");
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  return (
+    <section className="ocr">
+      <button className="pick-btn" onClick={pick} disabled={busy}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M2.5 5V3.5a1 1 0 0 1 1-1H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M5.5 6h5M8 6v4.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+        框選螢幕取字
+      </button>
+      <p className="pick-hint">按下後視窗會暫時收起,拖曳框選螢幕上的文字區域即可離線辨識並自動複製。Esc 或右鍵取消。</p>
+
+      {items.length > 0 && (
+        <>
+          <h2 className="calc-head">
+            最近
+            <button className="calc-clear" onClick={() => setItems([])}>清除</button>
+          </h2>
+          <ul className="ocr-list">
+            {items.map((it) => (
+              <li key={it.id}>
+                <button className="ocr-row" onClick={() => copy(it.text)} title="點一下再次複製">
+                  <span className="ocr-text">{it.text}</span>
+                  <span className="ocr-meta">{[...it.text].length.toLocaleString()} 字</span>
+                </button>
               </li>
             ))}
           </ul>
