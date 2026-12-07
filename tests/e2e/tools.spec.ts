@@ -80,16 +80,18 @@ test("Esc:先清空算式,空白時再按一次收起視窗", async ({ app, page
   expect(await app.calls(/hide_popup/)).toEqual(["hide_popup"]);
 });
 
-test("工具小分頁:計算機 / 螢幕取色,會記住上次選的", async ({ app, page }) => {
+test("工具小分頁:計算機 / 螢幕取色 / 螢幕取字,會記住上次選的", async ({ app, page }) => {
   await app.open({ tab: "tools" });
   await app.show("button");
-  await expect(page.locator(".tool-tabs button")).toHaveText(["計算機", "螢幕取色"]);
+  await expect(page.locator(".tool-tabs button")).toHaveText(["計算機", "螢幕取色", "螢幕取字"]);
   await expect(page.getByLabel("算式", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "螢幕取色" }).click();
   await expect(page.getByRole("button", { name: "從螢幕取色" })).toBeVisible();
+  await page.getByRole("tab", { name: "螢幕取字" }).click();
+  await expect(page.getByRole("button", { name: "框選螢幕取字" })).toBeVisible();
   await page.reload();
   await app.show("button");
-  await expect(page.getByRole("tab", { name: "螢幕取色" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "螢幕取字" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("螢幕取色:取到的顏色列在最近,可分別複製 HEX 與 RGB,同色不重複", async ({ app, page }) => {
@@ -125,4 +127,38 @@ test("螢幕取色失敗時顯示原因", async ({ app, page }) => {
   await page.getByRole("tab", { name: "螢幕取色" }).click();
   await app.emit("color-pick-failed", "無法擷取螢幕畫面");
   await expect(page.locator(".toast")).toHaveText("無法擷取螢幕畫面");
+});
+
+test("螢幕取字:辨識結果列在最近,可點選再次複製、重複內容不重複並可清除", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await page.getByRole("tab", { name: "螢幕取字" }).click();
+  const btn = page.getByRole("button", { name: "框選螢幕取字" });
+  await btn.click();
+  expect(await app.calls(/pick_screen_ocr/)).toEqual(["pick_screen_ocr"]);
+  await expect(btn).toBeDisabled();
+
+  await app.emit("ocr-picked", { text: "台北車站\nExit M3" });
+  await app.show("button");
+  await expect(btn).toBeEnabled();
+  await expect(page.locator(".toast")).toHaveText("已複製辨識文字(12 字)");
+  await expect(page.locator(".ocr-list li")).toHaveCount(1);
+
+  await page.locator(".ocr-row").first().click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"台北車站\\nExit M3"}');
+
+  await app.emit("ocr-picked", { text: "訂單編號 20261207" });
+  await app.emit("ocr-picked", { text: "台北車站\nExit M3" });
+  await expect(page.locator(".ocr-text")).toHaveText(["台北車站\nExit M3", "訂單編號 20261207"]);
+
+  await page.getByRole("button", { name: "清除" }).click();
+  await expect(page.locator(".ocr-list li")).toHaveCount(0);
+});
+
+test("螢幕取字失敗或辨識不到文字時顯示原因", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await page.getByRole("tab", { name: "螢幕取字" }).click();
+  await app.emit("ocr-failed", "框選區域內辨識不到文字");
+  await expect(page.locator(".toast")).toHaveText("框選區域內辨識不到文字");
 });
