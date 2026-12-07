@@ -8,7 +8,7 @@ import { UpdateCard } from "./UpdateCard";
 type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 interface SettingsData {
   library: { folder: string; maxItems: number };
-  hotCorner: { corner: Corner; edgePx: number; dwellMs: number };
+  hotCorner: { enabled: boolean; corner: Corner; edgePx: number; dwellMs: number };
   clipboard: { enabled: boolean; maxItems: number };
   popup: { closeMode: "leave" | "button" };
   hotkey: { enabled: boolean; keys: string };
@@ -23,7 +23,7 @@ const CORNERS: { id: Corner; label: string }[] = [
 ];
 
 const DEFAULTS = {
-  maxItems: 60, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
+  maxItems: 60, hotCornerEnabled: true, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
   closeMode: "leave" as const, hotkeyEnabled: false, hotkeyKeys: "Ctrl+Alt+Space",
 };
 
@@ -79,7 +79,7 @@ export default function Settings() {
     patch((d) => ({
       ...d,
       library: { ...d.library, maxItems: DEFAULTS.maxItems },
-      hotCorner: { corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
+      hotCorner: { enabled: DEFAULTS.hotCornerEnabled, corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
       clipboard: { enabled: DEFAULTS.clipEnabled, maxItems: DEFAULTS.clipMax },
       popup: { closeMode: DEFAULTS.closeMode },
       hotkey: { enabled: DEFAULTS.hotkeyEnabled, keys: DEFAULTS.hotkeyKeys },
@@ -112,6 +112,16 @@ export default function Settings() {
 
       <section className="card">
         <h2>觸發角落</h2>
+        <label className="switch-row" style={{ marginBottom: 12 }}>
+          <span>
+            游標停在角落自動彈出
+            <small>關閉後不會因滑鼠移到角落而彈出,仍可用快捷鍵或系統匣開啟;視窗一樣出現在下方選擇的角落。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.hotCorner.enabled}
+            onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, enabled: e.target.checked } }))}
+          />
+        </label>
         <div className="corner-picker" role="radiogroup" aria-label="觸發角落">
           {CORNERS.map((c) => (
             <button
@@ -126,6 +136,7 @@ export default function Settings() {
           <span>停留時間 <b>{data.hotCorner.dwellMs} ms</b></span>
           <input
             type="range" min={0} max={1000} step={50} value={data.hotCorner.dwellMs}
+            disabled={!data.hotCorner.enabled}
             onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, dwellMs: Number(e.target.value) } }))}
           />
         </label>
@@ -133,6 +144,7 @@ export default function Settings() {
           <span>熱區大小 <b>{data.hotCorner.edgePx} px</b></span>
           <input
             type="range" min={1} max={30} step={1} value={data.hotCorner.edgePx}
+            disabled={!data.hotCorner.enabled}
             onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, edgePx: Number(e.target.value) } }))}
           />
         </label>

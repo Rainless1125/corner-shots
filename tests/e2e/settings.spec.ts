@@ -29,6 +29,34 @@ test("儲存設定:送出關閉方式與快捷鍵", async ({ app, page }) => {
   expect(save).toContain('"hotkey":{"enabled":false,"keys":"Ctrl+Alt+Space"}');
 });
 
+test("停用熱角開關:關閉時停用停留時間與熱區大小、保留角落選擇,還原預設會重新啟用", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "觸發角落", exact: true }) });
+  const toggle = card.locator('input[role="switch"]');
+  const sliders = card.locator('input[type="range"]');
+
+  await expect(toggle).toBeChecked();
+  await expect(sliders.nth(0)).toBeEnabled();
+  await expect(sliders.nth(1)).toBeEnabled();
+
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(sliders.nth(0)).toBeDisabled();
+  await expect(sliders.nth(1)).toBeDisabled();
+
+  // 關閉熱角時仍可選擇快捷鍵/系統匣叫出視窗的位置
+  await card.getByRole("radio", { name: "左上" }).click();
+  await page.getByRole("button", { name: "儲存" }).click();
+  const [save] = await app.calls(/save_settings/);
+  expect(save).toContain('"hotCorner":{"enabled":false,"corner":"top-left","edgePx":5,"dwellMs":250}');
+
+  // 還原預設會重新開啟熱角並恢復右下角
+  await page.getByRole("button", { name: "還原預設" }).click();
+  await expect(toggle).toBeChecked();
+  await expect(sliders.nth(0)).toBeEnabled();
+  await expect(card.getByRole("radio", { name: "右下" })).toHaveAttribute("aria-checked", "true");
+});
+
 test("沒按「檢查更新」時不會連網", async ({ app, page }) => {
   const external: string[] = [];
   page.on("request", (r) => { if (!r.url().startsWith("http://localhost") && !r.url().startsWith("data:")) external.push(r.url()); });
