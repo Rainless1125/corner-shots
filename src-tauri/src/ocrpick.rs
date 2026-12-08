@@ -530,46 +530,15 @@ mod picker {
         DeleteObject(f);
     }
 
-    /// 呼叫 Windows 10/11 內建的 `Windows.Media.Ocr` 辨識 BGRA 圖片。
-    fn recognize_bgra(bgra: Vec<u8>, w: u32, h: u32) -> Result<String, String> {
-        // 獨立工作執行緒需先初始化 WinRT 執行環境
-        let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-        struct RoGuard(bool);
-        impl Drop for RoGuard {
-            fn drop(&mut self) {
-                if self.0 {
-                    unsafe { RoUninitialize() };
-                }
-            }
-        }
-        let _guard = RoGuard(init.is_ok());
-
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-            .or_else(|_| {
-                let langs = OcrEngine::AvailableRecognizerLanguages()?;
-                let first = langs.GetAt(0)?;
-                OcrEngine::TryCreateFromLanguage(&first)
-            })
-            .map_err(|_| "找不到 Windows 文字辨識語言包,請在 Windows 設定 → 時間與語言 → 語言確認已安裝語言套件".to_string())?;
-
-        // 圖片超過系統上限(約 2600px)時等比例縮小再辨識
-        let max_dim = OcrEngine::MaxImageDimension().unwrap_or(2600).max(1);
-        let (nw, nh) = ocrlogic::fit_dimensions(w, h, max_dim);
-        let (final_bgra, fw, fh) = if (nw, nh) != (w, h) {
-            let img = image::RgbaImage::from_raw(w, h, bgra).ok_or_else(|| "無法處理圖片資料".to_string())?;
-            let resized = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
-            (resized.into_raw(), nw, nh)
-        } else {
-            (bgra, w, h)
-        };
-
-        let buf = CryptographicBuffer::CreateFromByteArray(&final_bgra)
+    /// 對已前處理的 BGRA 影像執行一次 `Windows.Media.Ocr` 辨識。
+    fn run_engine(engine: &OcrEngine, bgra: &[u8], w: u32, h: u32) -> Result<String, String> {
+        let buf = CryptographicBuffer::CreateFromByteArray(bgra)
             .map_err(|e| format!("無法準備辨識影像:{e}"))?;
         let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
             &buf,
             BitmapPixelFormat::Bgra8,
-            fw as i32,
-            fh as i32,
+            w as i32,
+            h as i32,
             BitmapAlphaMode::Premultiplied,
         )
         .map_err(|e| format!("無法建立辨識影像:{e}"))?;
@@ -596,5 +565,50 @@ mod picker {
             }
         }
         Ok(ocrlogic::join_lines(&lines))
+    }
+
+    /// 呼叫 Windows 10/11 內建的 `Windows.Media.Ocr` 辨識 BGRA 圖片。
+    /// 會先依尺寸放大 2~3 倍、去 ClearType 彩邊、溫和拉開低對比、四周補邊;
+    /// 深色底會自動反相成白底黑字;若首次辨識為空,再嘗試反相版本一次。
+    fn recognize_bgra(bgra: Vec<u8>, w: u32, h: u32) -> Result<String, String> {
+        // 獨立工作執行緒需先初始化 WinRT 執行環境
+        let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        struct RoGuard(bool);
+        impl Drop for RoGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { RoUninitialize() };
+                }
+            }
+        }
+        let _guard = RoGuard(init.is_ok());
+
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+            .or_else(|_| {
+                let langs = OcrEngine::AvailableRecognizerLanguages()?;
+                let first = langs.GetAt(0)?;
+                OcrEngine::TryCreateFromLanguage(&first)
+            })
+            .map_err(|_| "找不到 Windows 文字辨識語言包,請在 Windows 設定 → 時間與語言 → 語言確認已安裝語言套件".to_string())?;
+
+        let max_dim = OcrEngine::MaxImageDimension().unwrap_or(2600).max(1);
+        let dark = ocrlogic::is_dark_bg(&bgra, w, h);
+
+        let (prep, fw, fh) = ocrlogic::prepare_bgra(&bgra, w, h, max_dim, dark)
+            .ok_or_else(|| "無法處理圖片資料".to_string())?;
+        let first = run_engine(&engine, &prep, fw, fh)?;
+        if !first.trim().is_empty() {
+            return Ok(first);
+        }
+
+        // 若框到「淺色外框包著深色按鈕」(或反之)導致首輪判錯深淺,反相重試一次
+        if let Some((alt, aw, ah)) = ocrlogic::prepare_bgra(&bgra, w, h, max_dim, !dark) {
+            if let Ok(second) = run_engine(&engine, &alt, aw, ah) {
+                if !second.trim().is_empty() {
+                    return Ok(second);
+                }
+            }
+        }
+        Ok(first)
     }
 }

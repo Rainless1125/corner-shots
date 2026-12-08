@@ -6,6 +6,12 @@ use crate::geometry::Rect;
 /// 框選寬高皆須達到此像素才送辨識;小於此值視為不小心點一下(取消)
 pub const MIN_SELECT_PX: i32 = 8;
 
+/// 辨識前在裁切圖四周補上的靜區邊距(像素),避免貼邊文字漏辨識首尾字
+pub const OCR_PAD_PX: u32 = 24;
+
+/// 邊緣背景中位數亮度低於此值時,視為深色底淺色字(辨識前反相成白底黑字)
+pub const DARK_BG_THRESHOLD: u8 = 115;
+
 /// 依起點與終點算出正規化後的框選矩形(限制在畫面範圍內);太小時回傳 None。
 pub fn selection_rect(start: (i32, i32), end: (i32, i32), bounds_w: i32, bounds_h: i32) -> Option<Rect> {
     if bounds_w <= 0 || bounds_h <= 0 {
@@ -43,6 +49,160 @@ pub fn fit_dimensions(w: u32, h: u32, max_dim: u32) -> (u32, u32) {
         let nw = ((w as u64 * max_dim as u64) / h as u64).max(1) as u32;
         (nw, max_dim)
     }
+}
+
+/// 計算送入 `Windows.Media.Ocr` 前的放大/縮小目標尺寸(不含四周補邊):
+/// - 單行小字或小按鈕(短邊 < 48px):放大 3 倍,讓 12~16px 螢幕字接近 300 DPI 印刷字高
+/// - 一般視窗/段落(短邊 < 160px 或長邊 <= 1200px):放大 2 倍
+/// - 超大截圖:不放大,若超過 `max_dim - 2*pad` 則等比例縮小
+pub fn preprocess_size(w: u32, h: u32, max_dim: u32, pad: u32) -> (u32, u32) {
+    if w == 0 || h == 0 || max_dim == 0 {
+        return (w, h);
+    }
+    let inner_max = max_dim.saturating_sub(pad.saturating_mul(2)).max(1);
+    let min_side = w.min(h);
+    let max_side = w.max(h);
+    let scale: u32 = if min_side < 48 {
+        3
+    } else if min_side < 160 || max_side <= 1200 {
+        2
+    } else {
+        1
+    };
+    fit_dimensions(w.saturating_mul(scale), h.saturating_mul(scale), inner_max)
+}
+
+/// BGRA 單像素 BT.709 亮度(0..=255)
+#[inline]
+fn bgra_luma(px: &[u8]) -> u8 {
+    ((19u32 * px[0] as u32 + 183u32 * px[1] as u32 + 54u32 * px[2] as u32) >> 8) as u8
+}
+
+/// 取圖片四條邊界像素的中位數亮度:中位數可抵抗偶爾貼邊的字元干擾,用來判斷底色深淺與補邊顏色。
+pub fn median_border_luma(bgra: &[u8], w: u32, h: u32) -> u8 {
+    let (wu, hu) = (w as usize, h as usize);
+    if wu == 0 || hu == 0 || bgra.len() < wu.saturating_mul(hu).saturating_mul(4) {
+        return 255;
+    }
+    let mut samples = Vec::with_capacity(wu * 2 + hu * 2);
+    for x in 0..wu {
+        samples.push(bgra_luma(&bgra[x * 4..x * 4 + 4]));
+        if hu > 1 {
+            let off = ((hu - 1) * wu + x) * 4;
+            samples.push(bgra_luma(&bgra[off..off + 4]));
+        }
+    }
+    for y in 1..hu.saturating_sub(1) {
+        let left = (y * wu) * 4;
+        samples.push(bgra_luma(&bgra[left..left + 4]));
+        if wu > 1 {
+            let right = (y * wu + wu - 1) * 4;
+            samples.push(bgra_luma(&bgra[right..right + 4]));
+        }
+    }
+    if samples.is_empty() {
+        return 255;
+    }
+    samples.sort_unstable();
+    samples[samples.len() / 2]
+}
+
+/// 是否為深色背景(深色主題／終端機等,反相成淺底深字有助 Windows OCR 辨識)
+pub fn is_dark_bg(bgra: &[u8], w: u32, h: u32) -> bool {
+    median_border_luma(bgra, w, h) < DARK_BG_THRESHOLD
+}
+
+/// OCR 前處理:
+/// 1. 依尺寸放大 2~3 倍(CatmullRom 保持筆畫銳利,消除小字漏認)或縮小至系統上限內
+/// 2. 轉為乾淨灰階(消除 Windows ClearType 次像素彩邊),深色底時可反相為淺底深字
+/// 3. 對低對比灰字進行溫和對比拉伸(不硬二值化,保留繁體中文細筆畫)
+/// 4. 四周補上與背景同色的靜區邊距(24px),避免貼邊字元被截斷
+pub fn prepare_bgra(bgra: &[u8], w: u32, h: u32, max_dim: u32, invert: bool) -> Option<(Vec<u8>, u32, u32)> {
+    let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    if w == 0 || h == 0 || bgra.len() < expected {
+        return None;
+    }
+    let pad = if max_dim > OCR_PAD_PX * 2 { OCR_PAD_PX } else { 0 };
+    let (tw, th) = preprocess_size(w, h, max_dim, pad);
+
+    let scaled: Vec<u8> = if (tw, th) != (w, h) {
+        let img = image::RgbaImage::from_raw(w, h, bgra[..expected].to_vec())?;
+        let filter = if tw > w || th > h {
+            image::imageops::FilterType::CatmullRom
+        } else {
+            image::imageops::FilterType::Triangle
+        };
+        image::imageops::resize(&img, tw, th, filter).into_raw()
+    } else {
+        bgra[..expected].to_vec()
+    };
+
+    let raw_border = median_border_luma(&scaled, tw, th);
+    let mut border_y = if invert { 255 - raw_border } else { raw_border };
+
+    let mut luma: Vec<u8> = scaled
+        .chunks_exact(4)
+        .map(|px| {
+            let y = bgra_luma(px);
+            if invert { 255 - y } else { y }
+        })
+        .collect();
+
+    // 溫和對比拉伸:僅在動態範圍偏窄(例如淡灰字)時拉開,上限 2.5 倍避免放大雜訊
+    let mut hist = [0usize; 256];
+    for &y in &luma {
+        hist[y as usize] += 1;
+    }
+    let total = luma.len();
+    let lo_target = total / 100;
+    // 用第 95 百分位當白點:吸收 CatmullRom 放大在背景側的微小過衝,讓背景與補邊保持純白
+    let hi_target = total.saturating_sub(total / 20).max(1);
+    let mut acc = 0usize;
+    let (mut p1, mut p95) = (0u8, 255u8);
+    let mut found_lo = false;
+    for (val, &count) in hist.iter().enumerate() {
+        acc += count;
+        if !found_lo && acc > lo_target {
+            p1 = val as u8;
+            found_lo = true;
+        }
+        if acc >= hi_target {
+            p95 = val as u8;
+            break;
+        }
+    }
+    let span = p95.saturating_sub(p1);
+    if (12..190).contains(&span) {
+        let gain = (255.0f32 / span as f32).min(2.5);
+        let map = |y: u8| -> u8 { (255.0 - (p95 as f32 - y as f32) * gain).round().clamp(0.0, 255.0) as u8 };
+        for y in &mut luma {
+            *y = map(*y);
+        }
+        border_y = map(border_y);
+    }
+
+    let fw = tw + pad * 2;
+    let fh = th + pad * 2;
+    let mut out = vec![0u8; (fw as usize) * (fh as usize) * 4];
+    for px in out.chunks_exact_mut(4) {
+        px[0] = border_y;
+        px[1] = border_y;
+        px[2] = border_y;
+        px[3] = 255;
+    }
+    let (twu, thu, fwu, padu) = (tw as usize, th as usize, fw as usize, pad as usize);
+    for row in 0..thu {
+        let src_row = &luma[row * twu..(row + 1) * twu];
+        let dst_off = ((row + padu) * fwu + padu) * 4;
+        for (col, &y) in src_row.iter().enumerate() {
+            let i = dst_off + col * 4;
+            out[i] = y;
+            out[i + 1] = y;
+            out[i + 2] = y;
+            out[i + 3] = 255;
+        }
+    }
+    Some((out, fw, fh))
 }
 
 /// 從由上而下的 32 位元 BGRA 畫面緩衝裁切出指定矩形,並將每個像素的 Alpha 設為 255(完全不透明)。
@@ -149,6 +309,58 @@ mod tests {
         assert_eq!(fit_dimensions(1000, 5200, 2600), (500, 2600));
         // 極端長寬比也不會縮成 0
         assert_eq!(fit_dimensions(10000, 1, 2600), (2600, 1));
+    }
+
+    #[test]
+    fn preprocess_size_upscales_small_and_respects_max() {
+        // 單行小字(短邊 < 48):放大 3 倍
+        assert_eq!(preprocess_size(120, 22, 2600, 24), (360, 66));
+        // 一般段落(<= 1200):放大 2 倍
+        assert_eq!(preprocess_size(800, 300, 2600, 24), (1600, 600));
+        // 寬長條放大時不超過 max_dim - 2*pad
+        let (w, h) = preprocess_size(1800, 100, 2600, 24);
+        assert_eq!(w, 2552);
+        assert!(w + 48 <= 2600 && h >= 100);
+        // 4K 截圖縮小並預留補邊空間
+        let (w, h) = preprocess_size(3840, 2160, 2600, 24);
+        assert_eq!(w, 2552);
+        assert!(w + 48 <= 2600 && h + 48 <= 2600);
+    }
+
+    #[test]
+    fn dark_background_detection_uses_border_median() {
+        // 深色背景(30,30,30),中間有亮字
+        let mut dark = vec![30u8; 10 * 10 * 4];
+        for px in dark.chunks_exact_mut(4) { px[3] = 255; }
+        assert!(is_dark_bg(&dark, 10, 10));
+        // 淺色背景(245,245,245)
+        let mut light = vec![245u8; 10 * 10 * 4];
+        for px in light.chunks_exact_mut(4) { px[3] = 255; }
+        assert!(!is_dark_bg(&light, 10, 10));
+    }
+
+    #[test]
+    fn prepare_bgra_upscales_pads_inverts_and_stretches() {
+        // 20x16 深色底(40) + 低對比淡灰字(150)
+        let (w, h) = (20u32, 16u32);
+        let mut src = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let is_text = (6..14).contains(&x) && (5..11).contains(&y);
+                let v = if is_text { 150u8 } else { 40u8 };
+                let i = ((y * w + x) * 4) as usize;
+                src[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        assert!(is_dark_bg(&src, w, h));
+        let (out, fw, fh) = prepare_bgra(&src, w, h, 2600, true).unwrap();
+        // 3 倍放大(60x48) + 左右上下各 24px 補邊 = 108x96
+        assert_eq!((fw, fh), (60 + 48, 48 + 48));
+        // 左上角補邊應已被反相並拉成淺底(接近 255)
+        assert!(out[0] >= 245 && out[3] == 255);
+        // 中央文字像素應被反相並拉暗(< 40)
+        let ci = (((fh / 2) * fw + fw / 2) * 4) as usize;
+        assert!(out[ci] < 40);
     }
 
     #[test]
