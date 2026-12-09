@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { groupByDay } from "./lib/group";
 import { expandPinVars, hasPinVars } from "./lib/pinVars";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
-import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
+import { ClipsView, clipPreviewSrc, isImageClip, matchesClipQuery, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
 import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
@@ -28,7 +28,7 @@ const loadTab = (): Tab => {
     return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" || t === "notes" || t === "tools" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條", tools: "" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字或圖片", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條", tools: "" };
 
 /** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -363,7 +363,7 @@ export default function App() {
   // 所有分頁在搜尋時統一顯示符合的筆數
   const countText = useMemo(() => {
     if (tab === "shots") return data?.exists ? `${total} 張` : "";
-    if (tab === "clips") return clips?.enabled ? `${clips.items.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
+    if (tab === "clips") return clips?.enabled ? `${clips.items.filter((c) => matchesClipQuery(c, q)).length} 筆` : "";
     if (tab === "pins") return clips ? `${clips.pins.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
     if (tab === "files") return clips?.enabled && files ? `${files.filter((f) => !q || f.name.toLowerCase().includes(q) || f.dir.toLowerCase().includes(q)).length} 個` : "";
     if (tab === "shortcuts") return shortcuts ? `${shortcuts.filter((s) => !q || s.name.toLowerCase().includes(q) || s.target.toLowerCase().includes(q)).length} 個` : "";
@@ -511,7 +511,14 @@ export default function App() {
             <div className="preview-name">{preview.item.name}</div>
           </>
         )}
-        {preview?.kind === "clip" && (() => {
+        {preview?.kind === "clip" && (isImageClip(preview.entry) ? (
+          <>
+            <img src={clipPreviewSrc(preview.entry.id)} alt="" draggable={false} />
+            <div className="preview-name">
+              {preview.entry.width && preview.entry.height ? `剪貼簿圖片 · ${preview.entry.width} × ${preview.entry.height}` : "剪貼簿圖片"}
+            </div>
+          </>
+        ) : (() => {
           const isDynamic = preview.pinned && hasPinVars(preview.entry.text);
           const shownText = isDynamic ? expandPinVars(preview.entry.text) : preview.entry.text;
           return (
@@ -522,7 +529,7 @@ export default function App() {
               </div>
             </>
           );
-        })()}
+        })())}
       </div>
     </main>
   );

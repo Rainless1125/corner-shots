@@ -215,7 +215,14 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 /* 已釘選:星號一直顯示並用主題色 */
 .clip-btn.pin.on { opacity: 1; color: var(--accent); }
 .clip { padding-right: 60px; }
+.clip.is-image { padding-right: 34px; }
 .clip.is-pinned { padding-right: 86px; box-shadow: inset 2px 0 0 var(--accent); }
+.clip-img-wrap {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 54px; max-height: 108px; border-radius: 5px; overflow: hidden;
+  background: var(--thumb-bg);
+}
+.clip-img-wrap img { max-width: 100%; max-height: 108px; object-fit: contain; display: block; }
 .pins { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .pin-input { resize: vertical; min-height: 68px; max-height: 180px; line-height: 1.5; }
 .pin-hint { margin-right: auto; font-size: 11.5px; color: var(--text-dim); align-self: center; }

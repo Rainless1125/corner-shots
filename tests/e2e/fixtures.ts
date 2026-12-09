@@ -13,7 +13,7 @@ export interface MockData {
   version?: string;
   shots?: { id: string; path: string; name: string; modifiedMs: number }[];
   clipboardEnabled?: boolean;
-  clips?: { id: number; text: string; copiedMs: number }[];
+  clips?: { id: number; kind?: "text" | "image"; text: string; width?: number; height?: number; copiedMs: number }[];
   pins?: { id: number; text: string; copiedMs: number }[];
   files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
@@ -153,6 +153,11 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
           changed("clipboard-changed");
           return;
         }
+        case "remove_clip":
+          st.clips = st.clips.filter((c) => c.id !== args.id);
+          st.pins = st.pins.filter((p) => p.id !== args.id);
+          changed("clipboard-changed");
+          return;
         case "clear_clips": st.clips = []; changed("clipboard-changed"); return;
         case "clear_files": st.files = []; changed("clipboard-changed"); return;
         case "reorder_pins": st.pins = reorder(st.pins, args.ids as number[]); changed("clipboard-changed"); return;

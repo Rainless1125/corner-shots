@@ -93,3 +93,41 @@ test("釘選動態變數:可點快捷按鈕插入並即時預覽,儲存後顯示
   await expect(page.locator(".preview.is-open .preview-text")).toContainText(/日報 \d{4}-\d{2}-\d{2}/);
   await expect(page.locator(".preview.is-open .preview-name")).toContainText("動態變數預覽");
 });
+
+test("剪貼簿圖片紀錄:顯示縮圖與尺寸、無釘選鈕、點擊複製、hover 大圖預覽、搜尋「圖片」篩選與刪除", async ({ app, page }) => {
+  await app.open({
+    tab: "clips",
+    clips: [
+      { id: 101, kind: "image", text: "", width: 1280, height: 720, copiedMs: now() },
+      { id: 102, kind: "text", text: "普通文字項目", copiedMs: now() - 60_000 },
+    ],
+  });
+  await app.show("button");
+
+  const imgCard = page.locator(".clip.is-image");
+  await expect(imgCard).toHaveCount(1);
+  await expect(imgCard.locator(".clip-meta")).toContainText("圖片 · 1280 × 720");
+  await expect(imgCard.locator(".clip-btn.pin")).toHaveCount(0);
+  await expect(imgCard.locator(".clip-btn.del")).toHaveCount(1);
+  await expect(imgCard.locator("img")).toHaveAttribute("src", /thumb%3Aclip-101/);
+
+  // hover 後預覽區顯示大圖與尺寸
+  await imgCard.hover();
+  await expect(page.locator(".preview.is-open img")).toHaveAttribute("src", /thumb%3Aclip-101\.l/);
+  await expect(page.locator(".preview.is-open .preview-name")).toHaveText("剪貼簿圖片 · 1280 × 720");
+
+  // 點擊複製圖片
+  await imgCard.click();
+  expect(await app.calls(/copy_clip/)).toEqual(['copy_clip {"id":101}']);
+  await expect(imgCard.locator(".feedback")).toHaveText("已複製圖片");
+
+  // 搜尋「圖片」可篩選出圖片並同步更新筆數
+  await page.locator(".search input").fill("圖片");
+  await expect(page.locator(".clip")).toHaveCount(1);
+  await expect(page.locator(".search-row .count")).toHaveText("1 筆");
+
+  // 刪除這張圖片紀錄
+  await imgCard.hover();
+  await imgCard.locator(".clip-btn.del").click();
+  await expect(page.locator(".clip")).toHaveCount(0);
+});

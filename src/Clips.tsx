@@ -1,11 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
 import { expandPinVars, hasPinVars, PIN_VARS } from "./lib/pinVars";
 import { useDragSort } from "./lib/useDragSort";
 
-export interface ClipEntry { id: number; text: string; copiedMs: number }
+export interface ClipEntry {
+  id: number;
+  kind?: "text" | "image";
+  text: string;
+  width?: number;
+  height?: number;
+  copiedMs: number;
+}
 export interface ClipList { enabled: boolean; pins: ClipEntry[]; items: ClipEntry[] }
+
+export const isImageClip = (c: ClipEntry) => c.kind === "image";
+export const clipThumbSrc = (id: number) => convertFileSrc(`clip-${id}`, "thumb");
+export const clipPreviewSrc = (id: number) => convertFileSrc(`clip-${id}.l`, "thumb");
+
+export function matchesClipQuery(c: ClipEntry, q: string): boolean {
+  if (!q) return true;
+  if (isImageClip(c)) {
+    const dims = c.width && c.height ? `${c.width}×${c.height} ${c.width}x${c.height}` : "";
+    return `圖片 image img ${dims}`.toLowerCase().includes(q);
+  }
+  return c.text.toLowerCase().includes(q);
+}
 
 /** 清單中每筆最多顯示的字數(完整內容在 hover 預覽) */
 const SHOW_CHARS = 280;
@@ -70,7 +90,8 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(feedbackTimer.current); }, []);
 
   const cancelHover = () => { clearTimeout(timer.current); onHover(null); };
-  const dynamic = pinned && hasPinVars(entry.text);
+  const image = isImageClip(entry);
+  const dynamic = pinned && !image && hasPinVars(entry.text);
 
   // 點擊:放回剪貼簿,顯示回饋後收起視窗(與點選截圖的行為一致),由使用者自行 Ctrl+V 貼上
   const copy = async () => {
@@ -115,36 +136,51 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
   return (
     <div
       data-sort-id={sort?.props["data-sort-id"]}
-      className={`clip ${pinned ? "is-pinned" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
+      className={`clip ${pinned ? "is-pinned" : ""} ${image ? "is-image" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title={dynamic ? "點擊複製(自動帶入目前日期／時間)" : "點擊複製"}
+      title={image ? "點擊複製圖片" : dynamic ? "點擊複製(自動帶入目前日期／時間)" : "點擊複製"}
       onClick={copy}
-      onMouseEnter={() => { if (isLong(entry.text) || dynamic) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
+      onMouseEnter={() => { if (image || isLong(entry.text) || dynamic) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
       onMouseLeave={cancelHover}
     >
-      <div className="clip-text">{entry.text.slice(0, SHOW_CHARS)}</div>
+      {image ? (
+        <div className="clip-img-wrap">
+          <img
+            src={clipThumbSrc(entry.id)}
+            alt={entry.width && entry.height ? `剪貼簿圖片 ${entry.width}×${entry.height}` : "剪貼簿圖片"}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
+        </div>
+      ) : (
+        <div className="clip-text">{entry.text.slice(0, SHOW_CHARS)}</div>
+      )}
       <div className="clip-meta">
         {!pinned && <span>{hhmm(entry.copiedMs)}</span>}
-        {dynamic && <span className="clip-badge">動態</span>}
-        {entry.text.length > SHOW_CHARS && <span>{entry.text.length.toLocaleString()} 字</span>}
+        {image && <span>{entry.width && entry.height ? `圖片 · ${entry.width} × ${entry.height}` : "圖片"}</span>}
+        {!image && dynamic && <span className="clip-badge">動態</span>}
+        {!image && entry.text.length > SHOW_CHARS && <span>{entry.text.length.toLocaleString()} 字</span>}
       </div>
-      <div className="feedback">{feedback === "copied" ? "已複製" : feedback === "error" ? "複製失敗" : ""}</div>
+      <div className="feedback">{feedback === "copied" ? (image ? "已複製圖片" : "已複製") : feedback === "error" ? "複製失敗" : ""}</div>
       <div className="clip-actions">
         {pinned && onEdit && (
           <button className="clip-btn edit" title="編輯" aria-label="編輯" onClick={edit}>
             <Pencil />
           </button>
         )}
-        <button
-          className={`clip-btn pin ${pinned ? "on" : ""}`}
-          title={pinned ? "取消釘選(移回「剪貼」分頁)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
-          aria-label={pinned ? "取消釘選" : "釘選"}
-          aria-pressed={pinned}
-          onClick={togglePin}
-        >
-          <Star filled={pinned} />
-        </button>
+        {!image && (
+          <button
+            className={`clip-btn pin ${pinned ? "on" : ""}`}
+            title={pinned ? "取消釘選(移回「剪貼」分頁)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
+            aria-label={pinned ? "取消釘選" : "釘選"}
+            aria-pressed={pinned}
+            onClick={togglePin}
+          >
+            <Star filled={pinned} />
+          </button>
+        )}
         <button className="clip-btn del" title="刪除這筆" aria-label="刪除這筆" onClick={remove}>×</button>
       </div>
     </div>
@@ -187,7 +223,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
 
   const q = query.trim().toLowerCase();
   const source = mode === "pins" ? data?.pins : data?.items;
-  const filtered = useMemo(() => (source ?? []).filter((c) => !q || c.text.toLowerCase().includes(q)), [source, q]);
+  const filtered = useMemo(() => (source ?? []).filter((c) => matchesClipQuery(c, q)), [source, q]);
   const groups = useMemo(
     () => (mode === "history" ? groupByDay(filtered.map((c) => ({ ...c, modifiedMs: c.copiedMs }))) : []),
     [mode, filtered],
@@ -312,13 +348,13 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     );
   }
 
-  if (!data.enabled) return <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字。<br />可在系統匣 → 設定 開啟;「釘選」分頁的內容不受影響。</p>;
+  if (!data.enabled) return <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字與圖片。<br />可在系統匣 → 設定 開啟;「釘選」分頁的內容不受影響。</p>;
   if (data.items.length === 0)
     return (
       <p className="hint">
-        還沒有複製過文字。<br />
-        複製的文字會出現在這裡,只保存在記憶體中,結束程式就會清空。<br />
-        常用的內容可按 ☆ 釘選到「釘選」分頁保存下來。
+        還沒有複製過文字或圖片。<br />
+        複製的文字與圖片會出現在這裡,只保存在記憶體中,結束程式就會清空。<br />
+        常用的文字可按 ☆ 釘選到「釘選」分頁保存下來。
       </p>
     );
   if (groups.length === 0) return noMatch;
