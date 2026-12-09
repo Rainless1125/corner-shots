@@ -47,3 +47,28 @@ test("釘選分頁搜尋中停用拖曳", async ({ app, page }) => {
   await app.dragRow(".clip", 0, 2);
   expect(await app.calls(/reorder_pins/)).toEqual([]);
 });
+
+test("釘選分頁可直接手動新增與編輯,重複內容顯示錯誤並正常結束輸入狀態", async ({ app, page }) => {
+  await app.open({ tab: "pins", pins });
+  await app.show("leave");
+  await page.getByRole("button", { name: "新增釘選" }).click();
+  const textarea = page.locator(".pin-input");
+  await expect(textarea).toBeFocused();
+  // 重複內容應顯示錯誤
+  await textarea.fill("您好,感謝來信!");
+  await page.getByRole("button", { name: "新增", exact: true }).click();
+  await expect(page.locator(".sc-error")).toContainText("已經在釘選裡了");
+  // 新增成功
+  await textarea.fill("統一編號 12345678");
+  await textarea.press("Control+Enter");
+  await expect(page.locator(".clip-text").last()).toHaveText("統一編號 12345678");
+  // 編輯既有釘選
+  await page.locator(".clip").nth(1).hover();
+  await page.locator(".clip").nth(1).locator(".clip-btn.edit").click();
+  await expect(page.locator(".pin-input")).toHaveValue("您好,感謝來信!");
+  await page.locator(".pin-input").fill("您好,感謝來信,稍後回覆!");
+  await page.getByRole("button", { name: "儲存", exact: true }).click();
+  await expect(page.locator(".clip-text").nth(1)).toHaveText("您好,感謝來信,稍後回覆!");
+  const focusCalls = await app.calls(/set_popup_focusable/);
+  expect(focusCalls.at(-1)).toBe('set_popup_focusable {"focusable":false}');
+});

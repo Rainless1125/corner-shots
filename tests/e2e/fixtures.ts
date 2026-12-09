@@ -19,6 +19,8 @@ export interface MockData {
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
   notes?: { id: number; text: string; updatedMs: number }[];
   settings?: Record<string, unknown>;
+  /** 模擬 plugin:dialog|open 的回傳路徑(null 表示使用者按取消) */
+  dialogResult?: string | null;
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
@@ -33,7 +35,7 @@ const DEFAULT_SETTINGS = {
 };
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
-function installMock(data: Required<Omit<MockData, "tab" | "fail">> & { tab: string; fail: Record<string, string> }) {
+function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult">> & { tab: string; dialogResult: string | null; fail: Record<string, string> }) {
   const w = window as unknown as Record<string, unknown>;
   const handlers: Record<string, number> = {};
   const calls: string[] = [];
@@ -71,6 +73,11 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail">> & { tab: str
       if (st.fail[cmd]) throw st.fail[cmd];
       switch (cmd) {
         case "plugin:app|version": return st.version;
+        case "plugin:dialog|open": {
+          // 模擬 Windows 原生檔案選擇器搶走焦點,觸發目前輸入框的 blur
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          return st.dialogResult;
+        }
         case "get_settings": return st.settings;
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
@@ -109,6 +116,25 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail">> & { tab: str
         case "unpin_clip": {
           const i = st.pins.findIndex((c) => c.id === args.id);
           st.clips.unshift(...st.pins.splice(i, 1));
+          changed("clipboard-changed");
+          return;
+        }
+        case "add_pin": {
+          const text = String(args.text);
+          if (!text.trim()) throw "請輸入內容";
+          if (st.pins.some((p) => p.text === text)) throw "這段文字已經在釘選裡了";
+          st.clips = st.clips.filter((c) => c.text !== text);
+          st.pins.push({ id: nextId++, text, copiedMs: Date.now() });
+          changed("clipboard-changed");
+          return;
+        }
+        case "update_pin": {
+          const id = args.id as number;
+          const text = String(args.text);
+          if (!text.trim()) throw "請輸入內容";
+          if (st.pins.some((p) => p.id !== id && p.text === text)) throw "這段文字已經在釘選裡了";
+          const p = st.pins.find((x) => x.id === id);
+          if (p) { p.text = text; p.copiedMs = Date.now(); }
           changed("clipboard-changed");
           return;
         }
@@ -154,6 +180,7 @@ export class App {
       shortcuts: data.shortcuts ?? [],
       notes: data.notes ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
+      dialogResult: data.dialogResult ?? null,
       fail: data.fail ?? {},
     };
     await this.page.addInitScript(installMock, full);

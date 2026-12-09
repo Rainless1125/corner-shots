@@ -60,24 +60,27 @@ interface ThumbProps {
   index: number;
   /** 複製後是否自動收起視窗(「滑鼠移開即關」模式) */
   autoClose: boolean;
+  onAutoHide: (ms: number) => void;
   onHover: (item: ShotItem | null) => void;
   onMenu: (item: ShotItem, x: number, y: number) => void;
 }
 
 type CloseMode = "leave" | "button";
 
-function Thumb({ item, index, autoClose, onHover, onMenu }: ThumbProps) {
+function Thumb({ item, index, autoClose, onAutoHide, onHover, onMenu }: ThumbProps) {
   const [attempt, setAttempt] = useState(0);
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
   const timer = useRef<number>();
+  const feedbackTimer = useRef<number>();
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(feedbackTimer.current); }, []);
 
   const flash = (f: Feedback) => {
     setFeedback(f);
-    window.setTimeout(() => setFeedback("idle"), 1200);
+    clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = window.setTimeout(() => setFeedback("idle"), 1200);
   };
 
   const cancelHover = () => { clearTimeout(timer.current); onHover(null); };
@@ -90,7 +93,7 @@ function Thumb({ item, index, autoClose, onHover, onMenu }: ThumbProps) {
       await invoke(asPath ? "copy_path" : "copy_image", { id: item.id });
       flash(asPath ? "path" : "image");
       // 「按 × 關閉」模式不自動收起,方便連續複製
-      if (!asPath && autoClose) window.setTimeout(() => invoke("hide_popup"), 700);
+      if (!asPath && autoClose) onAutoHide(700);
     } catch {
       flash("error");
     }
@@ -141,15 +144,20 @@ export default function App() {
   const [data, setData] = useState<ListResult | null>(null);
   const [query, setQuery] = useState("");
   const [theme, setTheme] = useState<Theme>(loadTheme);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const [glass, setGlass] = useState(false); // 原生毛玻璃是否可用
   const glassRef = useRef(false);
   glassRef.current = glass;
   const [preview, setPreview] = useState<Preview>(null);
   const [tab, setTab] = useState<Tab>(loadTab);
+  const [editingNote, setEditingNote] = useState(false);
   const [closeMode, setCloseMode] = useState<CloseMode>("leave");
   const [shotMenu, setShotMenu] = useState<{ item: ShotItem; x: number; y: number } | null>(null);
   const [clips, setClips] = useState<ClipList | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const clearTimer = useRef<number>();
+  const autoHideTimer = useRef<number>();
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
   const toastTimer = useRef<number>();
   const showToast = (msg: string, kind: "info" | "error" = "error") => {
@@ -157,6 +165,19 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   };
+
+  // 複製後的延遲自動收起:統一管理計時器,視窗重新彈出/收起/切分頁時取消,避免舊計時器誤關新視窗
+  const cancelAutoHide = useCallback(() => clearTimeout(autoHideTimer.current), []);
+  const scheduleAutoHide = useCallback((ms: number) => {
+    clearTimeout(autoHideTimer.current);
+    autoHideTimer.current = window.setTimeout(() => invoke("hide_popup"), ms);
+  }, []);
+
+  useEffect(() => () => {
+    clearTimeout(clearTimer.current);
+    clearTimeout(autoHideTimer.current);
+    clearTimeout(toastTimer.current);
+  }, []);
 
   const reload = useCallback(() => {
     invoke<ListResult>("list_screenshots").then(setData).catch(() => setData(null));
@@ -178,16 +199,20 @@ export default function App() {
 
   const switchTab = (t: Tab) => {
     setTab(t);
+    setEditingNote(false);
     setPreview(null);
+    clearTimeout(clearTimer.current);
     setConfirmClear(false);
+    cancelAutoHide();
     try { localStorage.setItem(TAB_KEY, t); } catch { /* 無法儲存時只影響下次預設分頁 */ }
   };
 
   // 清除全部:按一次進入確認狀態,3 秒內再按一次才清除(不搶焦點的視窗無法使用系統確認對話框)
   const clearClips = () => {
+    clearTimeout(clearTimer.current);
     if (!confirmClear) {
       setConfirmClear(true);
-      window.setTimeout(() => setConfirmClear(false), 3000);
+      clearTimer.current = window.setTimeout(() => setConfirmClear(false), 3000);
       return;
     }
     setConfirmClear(false);
@@ -200,7 +225,7 @@ export default function App() {
       await invoke(cmd, { id });
       if (done) showToast(done, "info");
       // 複製類動作在「移開即關」模式下跟點擊縮圖一樣自動收起;開啟類動作由後端收起
-      if ((cmd === "copy_image" || cmd === "copy_path") && closeMode === "leave") window.setTimeout(() => invoke("hide_popup"), 700);
+      if ((cmd === "copy_image" || cmd === "copy_path") && closeMode === "leave") scheduleAutoHide(700);
       if (cmd === "trash_shot") reload();
     } catch (e) {
       showToast(String(e));
@@ -227,10 +252,11 @@ export default function App() {
     const subs = [
       listen<{ closeMode?: CloseMode }>("popup-shown", (e) => {
         clearTimeout(hideTimer);
+        cancelAutoHide();
         setCloseMode(e.payload?.closeMode === "button" ? "button" : "leave");
         // 啟動時視窗尚未顯示過,套用毛玻璃可能失敗;彈出時若仍不可用就重試
         if (!glassRef.current) {
-          invoke<boolean>("set_vibrancy", { dark: resolveDark(theme) }).then(setGlass).catch(() => {});
+          invoke<boolean>("set_vibrancy", { dark: resolveDark(themeRef.current) }).then(setGlass).catch(() => {});
         }
         reload();
         reloadClips();
@@ -240,8 +266,11 @@ export default function App() {
       }),
       listen("popup-hiding", () => {
         setShown(false);
+        setEditingNote(false);
         setPreview(null);
+        clearTimeout(clearTimer.current);
         setConfirmClear(false);
+        cancelAutoHide();
         setShotMenu(null);
         hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setNotes(null); setQuery(""); }, 300);
       }),
@@ -251,7 +280,7 @@ export default function App() {
       listen("notes-changed", () => setShown((s) => { if (s) reloadNotes(); return s; })),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, reloadClips, reloadShortcuts, reloadNotes, theme]);
+  }, [reload, reloadClips, reloadShortcuts, reloadNotes, cancelAutoHide]);
 
   // 從檔案總管把資料夾/檔案拖進「捷徑」分頁即新增(其他分頁不處理)
   const tabRef = useRef(tab);
@@ -276,12 +305,23 @@ export default function App() {
     return () => { subs.forEach((s) => s.then((f) => f())); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const q = query.trim().toLowerCase();
   const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
     const items = (data?.items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q));
     return groupByDay(items);
-  }, [data, query]);
+  }, [data, q]);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
+
+  // 所有分頁在搜尋時統一顯示符合的筆數
+  const countText = useMemo(() => {
+    if (tab === "shots") return data?.exists ? `${total} 張` : "";
+    if (tab === "clips") return clips?.enabled ? `${clips.items.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
+    if (tab === "pins") return clips ? `${clips.pins.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
+    if (tab === "files") return clips?.enabled && files ? `${files.filter((f) => !q || f.name.toLowerCase().includes(q) || f.dir.toLowerCase().includes(q)).length} 個` : "";
+    if (tab === "shortcuts") return shortcuts ? `${shortcuts.filter((s) => !q || s.name.toLowerCase().includes(q) || s.target.toLowerCase().includes(q)).length} 個` : "";
+    if (tab === "notes") return notes ? `${notes.filter((n) => !q || n.text.toLowerCase().includes(q)).length} 張` : "";
+    return "";
+  }, [tab, data, total, clips, files, shortcuts, notes, q]);
 
   // 搜尋框需要鍵盤:暫時允許取得焦點,並暫停自動收起
   const searchFocus = (on: boolean) => {
@@ -311,7 +351,7 @@ export default function App() {
           </button>
         )}
       </header>
-      {tab !== "tools" && (
+      {tab !== "tools" && !(tab === "notes" && editingNote) && (
       <div className="search-row">
       <label className="search">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -328,19 +368,7 @@ export default function App() {
           onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); (e.target as HTMLInputElement).blur(); invoke("hide_popup"); } }}
         />
       </label>
-        <span className="count">
-          {tab === "shots"
-            ? (data?.exists ? `${total} 張` : "")
-            : tab === "clips"
-              ? (clips?.enabled ? `${clips.items.length} 筆` : "")
-              : tab === "pins"
-                ? (clips ? `${clips.pins.length} 筆` : "")
-                : tab === "files"
-                  ? (clips?.enabled && files ? `${files.length} 個` : "")
-                  : tab === "shortcuts"
-                    ? (shortcuts ? `${shortcuts.length} 個` : "")
-                    : (notes ? `${notes.length} 張` : "")}
-        </span>
+        <span className="count">{countText}</span>
         {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
           <button
             className={`theme-btn ${confirmClear ? "danger" : ""}`}
@@ -366,6 +394,7 @@ export default function App() {
                   {g.items.map((it) => (
                     <Thumb
                       key={it.id} item={it} index={index++} autoClose={closeMode === "leave"}
+                      onAutoHide={scheduleAutoHide}
                       onHover={(i) => setPreview(i ? { kind: "shot", item: i } : null)}
                       onMenu={(item, x, y) => setShotMenu({ item, x, y })}
                     />
@@ -376,19 +405,21 @@ export default function App() {
           : tab === "tools" ? (
             <ToolsView onToast={showToast} onInputFocus={searchFocus} />
           ) : tab === "notes" ? (
-            <NotesView data={notes} query={query} onToast={showToast} onInputFocus={searchFocus} />
+            <NotesView data={notes} query={query} onToast={showToast} onInputFocus={searchFocus} onEditingChange={setEditingNote} />
           ) : tab === "shortcuts" ? (
             <ShortcutsView data={shortcuts} query={query} dropActive={dropActive} onToast={showToast} onInputFocus={searchFocus} />
           ) : tab === "files" ? (
-            <FilesView data={files} enabled={!!clips?.enabled} query={query} autoClose={closeMode === "leave"} onToast={showToast} />
+            <FilesView data={files} enabled={!!clips?.enabled} query={query} autoClose={closeMode === "leave"} onAutoHide={scheduleAutoHide} onToast={showToast} />
           ) : (
             <ClipsView
               mode={tab === "pins" ? "pins" : "history"}
               data={clips}
               query={query}
               autoClose={closeMode === "leave"}
+              onAutoHide={scheduleAutoHide}
               onToast={showToast}
               onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
+              onInputFocus={searchFocus}
             />
           )}
       </div>

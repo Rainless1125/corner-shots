@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useDragSort } from "./lib/useDragSort";
 
@@ -41,17 +42,18 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ s: ShortcutItem; x: number; y: number } | null>(null);
   const targetRef = useRef<HTMLInputElement>(null);
+  const browsingRef = useRef(false);
 
   // 視窗收起(清單被清空)時關閉表單與選單
   useEffect(() => {
-    if (!data) { setForm(null); setMenu(null); }
+    if (!data) { setForm(null); setMenu(null); browsingRef.current = false; }
   }, [data]);
 
   // 表單關閉時主動結束「輸入狀態」:正在輸入的欄位被移除時瀏覽器不會觸發 blur,
   // 不處理的話視窗會一直維持可取得焦點、暫停自動收起
   const formOpen = form !== null;
   useEffect(() => {
-    if (!formOpen) onInputFocus(false);
+    if (!formOpen) { browsingRef.current = false; onInputFocus(false); }
   }, [formOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const q = query.trim().toLowerCase();
@@ -86,6 +88,35 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
     }
   };
 
+  // 開啟系統檔案/資料夾選擇器期間維持可聚焦並暫停自動收起:
+  // 原生對話框打開時會搶走 WebView 焦點並觸發輸入框 onBlur,必須以 browsingRef 擋掉該次 onBlur,
+  // 否則 hold 會被關掉導致「移開即關」模式下視窗在選完前就收起、表單被清空。
+  const browse = async (directory: boolean) => {
+    if (browsingRef.current) return;
+    browsingRef.current = true;
+    await Promise.all([
+      invoke("set_popup_focusable", { focusable: true }),
+      invoke("set_popup_hold", { hold: true }),
+    ]);
+    try {
+      const picked = await pickDialog({ directory, title: directory ? "選擇資料夾" : "選擇檔案" });
+      if (typeof picked === "string") {
+        setTarget(picked);
+        setError(null);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      browsingRef.current = false;
+      if (targetRef.current) {
+        onInputFocus(true);
+        targetRef.current.focus();
+      } else {
+        onInputFocus(false);
+      }
+    }
+  };
+
   const run = (cmd: string, id: number, done?: string) =>
     invoke(cmd, { id }).then(() => done && onToast(done, "info")).catch((e) => onToast(String(e)));
 
@@ -105,7 +136,7 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
   const inputProps = {
     spellCheck: false,
     onFocus: () => onInputFocus(true),
-    onBlur: () => onInputFocus(false),
+    onBlur: () => { if (!browsingRef.current) onInputFocus(false); },
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter") submit();
       if (e.key === "Escape") { e.stopPropagation(); closeForm(); }
@@ -118,12 +149,16 @@ export function ShortcutsView({ data, query, dropActive, onToast, onInputFocus }
         <div className="sc-form">
           <input ref={targetRef} className="sc-input" placeholder="資料夾路徑或網址,例如 C:\專案 或 https://…" value={target}
             onChange={(e) => { setTarget(e.target.value); setError(null); }} {...inputProps} />
+          <div className="sc-pick-row">
+            <button type="button" className="sc-pick" onMouseDown={(e) => e.preventDefault()} onClick={() => browse(true)}>選擇資料夾…</button>
+            <button type="button" className="sc-pick" onMouseDown={(e) => e.preventDefault()} onClick={() => browse(false)}>選擇檔案…</button>
+          </div>
           <input className="sc-input" placeholder="名稱(可留空,自動帶入)" value={name}
             onChange={(e) => setName(e.target.value)} {...inputProps} />
           {error && <p className="sc-error">{error}</p>}
           <div className="sc-form-actions">
-            <button className="sc-btn" onClick={closeForm}>取消</button>
-            <button className="sc-btn primary" onClick={submit} disabled={!target.trim()}>{form.mode === "edit" ? "儲存" : "新增"}</button>
+            <button type="button" className="sc-btn" onMouseDown={(e) => e.preventDefault()} onClick={closeForm}>取消</button>
+            <button type="button" className="sc-btn primary" onMouseDown={(e) => e.preventDefault()} onClick={submit} disabled={!target.trim()}>{form.mode === "edit" ? "儲存" : "新增"}</button>
           </div>
         </div>
       ) : (

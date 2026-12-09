@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { loadTheme, resolveDark } from "./lib/theme";
 import { HotkeyRecorder } from "./HotkeyRecorder";
@@ -39,8 +40,23 @@ export default function Settings() {
   const [hotkeyHint, setHotkeyHint] = useState<string | null>(null);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = resolveDark(loadTheme()) ? "dark" : "light";
+    const syncTheme = () => {
+      document.documentElement.dataset.theme = resolveDark(loadTheme()) ? "dark" : "light";
+    };
+    syncTheme();
+    const onStorage = (e: StorageEvent) => { if (e.key === "corner-shots.theme") syncTheme(); };
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    window.addEventListener("storage", onStorage);
+    mq.addEventListener("change", syncTheme);
+    const unTheme = listen<boolean>("theme-changed", (e) => {
+      document.documentElement.dataset.theme = e.payload ? "dark" : "light";
+    });
     invoke<SettingsData>("get_settings").then(setData).catch((e) => setStatus({ kind: "error", text: String(e) }));
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      mq.removeEventListener("change", syncTheme);
+      unTheme.then((f) => f());
+    };
   }, []);
 
   if (!data) return <div className="settings">{status ? <p className="msg error">{status.text}</p> : null}</div>;
