@@ -20,7 +20,7 @@ impl TrayState {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let version = MenuItem::with_id(app, "version", format!("corner-shots v{}", app.package_info().version), false, None::<&str>)?;
-    let show = MenuItem::with_id(app, "show", "顯示截圖", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "顯示視窗", true, None::<&str>)?;
     let open_folder = MenuItem::with_id(app, "open-folder", "開啟截圖資料夾", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, "check-update", "檢查更新…", true, None::<&str>)?;

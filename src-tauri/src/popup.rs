@@ -298,6 +298,7 @@ fn apply_vibrancy(app: &AppHandle, dark: bool, clear: bool) -> bool {
 #[tauri::command]
 pub fn set_vibrancy(app: AppHandle, state: tauri::State<'_, SharedPopup>, dark: bool) -> bool {
     state.light.store(!dark, Ordering::SeqCst);
+    let _ = app.emit_to("settings", "theme-changed", dark);
     apply_vibrancy(&app, dark, true)
 }
 

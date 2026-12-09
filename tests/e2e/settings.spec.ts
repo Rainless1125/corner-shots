@@ -89,3 +89,11 @@ test("有新版本時,「下載 zip」只開啟本專案的 zip 下載網址", a
     'open_project_url {"url":"https://github.com/Rainless1125/corner-shots/releases/download/v9.9.9/corner-shots-v9.9.9-windows.zip"}',
   ]);
 });
+
+test("主視窗切換主題時,開啟中的設定視窗會即時同步", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  await app.emit("theme-changed", false);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await app.emit("theme-changed", true);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});

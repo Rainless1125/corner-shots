@@ -77,10 +77,12 @@ test("拖曳排序;搜尋可找到內文", async ({ app, page }) => {
   await expect(page.locator(".note-title")).toHaveText(["待買清單"]);
 });
 
-test("編輯畫面頂部「複製全文」:空白便條停用;剛改完會先存檔再複製", async ({ app, page }) => {
+test("編輯畫面頂部「複製全文」:空白便條停用;剛改完會先存檔再複製,且編輯中隱藏搜尋列", async ({ app, page }) => {
   await app.open({ tab: "notes", notes });
   await app.show("button");
+  await expect(page.locator(".search-row")).toHaveCount(1);
   await page.getByRole("button", { name: "新增便條" }).click();
+  await expect(page.locator(".search-row")).toHaveCount(0);
   const copyBtn = page.getByRole("button", { name: "複製全文" });
   await expect(copyBtn).toBeDisabled();
   await page.locator(".note-text").fill("快速筆記\n待寄出");
@@ -92,4 +94,6 @@ test("編輯畫面頂部「複製全文」:空白便條停用;剛改完會先存
     'copy_note {"id":1000}',
   ]);
   await expect(page.locator(".toast")).toHaveText("已複製全文");
+  await page.getByRole("button", { name: "← 全部便條" }).click();
+  await expect(page.locator(".search-row")).toHaveCount(1);
 });

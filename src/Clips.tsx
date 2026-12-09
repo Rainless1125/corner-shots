@@ -24,6 +24,7 @@ interface ItemProps {
   pinned: boolean;
   /** 複製後是否自動收起視窗(「滑鼠移開即關」模式) */
   autoClose: boolean;
+  onAutoHide: (ms: number) => void;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   onEdit?: (e: ClipEntry) => void;
@@ -61,10 +62,11 @@ function Pencil() {
 
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, onEdit, sort }: ItemProps) {
+function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, sort }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const feedbackTimer = useRef<number>();
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(feedbackTimer.current); }, []);
 
   const cancelHover = () => { clearTimeout(timer.current); onHover(null); };
 
@@ -76,11 +78,12 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, onEdit, s
       await invoke("copy_clip", { id: entry.id });
       setFeedback("copied");
       // 「按 × 關閉」模式不自動收起,方便連續複製
-      if (autoClose) window.setTimeout(() => invoke("hide_popup"), 700);
+      if (autoClose) onAutoHide(700);
     } catch {
       setFeedback("error");
     }
-    window.setTimeout(() => setFeedback("idle"), 1200);
+    clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = window.setTimeout(() => setFeedback("idle"), 1200);
   };
 
   const remove = (e: React.MouseEvent) => {
@@ -153,13 +156,14 @@ interface ViewProps {
   data: ClipList | null;
   query: string;
   autoClose: boolean;
+  onAutoHide: (ms: number) => void;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   /** 釘選新增/編輯表單需要鍵盤:暫時讓視窗可取得焦點並暫停自動收起 */
   onInputFocus: (on: boolean) => void;
 }
 
-export function ClipsView({ mode, data, query, autoClose, onHover, onToast, onInputFocus }: ViewProps) {
+export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, onToast, onInputFocus }: ViewProps) {
   const [form, setForm] = useState<PinForm | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -216,7 +220,7 @@ export function ClipsView({ mode, data, query, autoClose, onHover, onToast, onIn
 
   const item = (c: ClipEntry, i: number) => (
     <ClipItem
-      key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onHover={onHover} onToast={onToast}
+      key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onAutoHide={onAutoHide} onHover={onHover} onToast={onToast}
       onEdit={mode === "pins" ? (e) => openForm({ mode: "edit", id: e.id }, e.text) : undefined}
       sort={mode === "pins" ? { props: sort.rowProps(c.id), dragging: sort.draggingId === c.id, wasDragged: sort.wasDragged } : undefined}
     />

@@ -51,3 +51,27 @@ test("視窗收起時清空內容,釋放縮圖與清單", async ({ app, page }) 
   await app.emit("popup-hiding");
   await expect(page.locator(".thumb")).toHaveCount(0);
 });
+
+test("搜尋時非截圖分頁也顯示篩選後的筆數", async ({ app, page }) => {
+  await app.open({
+    tab: "clips",
+    clips: [
+      { id: 1, text: "alpha note", copiedMs: now() },
+      { id: 2, text: "beta item", copiedMs: now() - 1000 },
+      { id: 3, text: "alpha second", copiedMs: now() - 2000 },
+    ],
+  });
+  await app.show("button");
+  await expect(page.locator(".count")).toHaveText("3 筆");
+  await page.locator(".search input").fill("alpha");
+  await expect(page.locator(".count")).toHaveText("2 筆");
+});
+
+test("複製後若立刻切換分頁或重新彈出,舊的自動收起計時器會取消", async ({ app, page }) => {
+  await app.open({ shots: [{ id: "a", path: "C:\\s\\a.png", name: "a.png", modifiedMs: now() }] });
+  await app.show("leave");
+  await page.locator(".thumb").first().click();
+  await page.getByRole("tab", { name: "剪貼" }).click();
+  await page.waitForTimeout(900);
+  expect(await app.calls(/hide_popup/)).toEqual([]);
+});

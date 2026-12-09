@@ -44,10 +44,11 @@ interface Props {
   enabled: boolean;
   query: string;
   autoClose: boolean;
+  onAutoHide: (ms: number) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
 }
 
-export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
+export function FilesView({ data, enabled, query, autoClose, onAutoHide, onToast }: Props) {
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [menu, setMenu] = useState<{ f: FileItem; x: number; y: number } | null>(null);
   const down = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -101,7 +102,7 @@ export function FilesView({ data, enabled, query, autoClose, onToast }: Props) {
     try {
       const n = await invoke<number>("copy_files", { ids });
       onToast(`已複製 ${n} 個項目,到目標資料夾按 Ctrl+V 貼上`, "info");
-      if (autoClose) window.setTimeout(() => invoke("hide_popup"), 900);
+      if (autoClose) onAutoHide(900);
     } catch (e) {
       onToast(String(e));
     }

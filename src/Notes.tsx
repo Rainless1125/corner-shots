@@ -31,9 +31,11 @@ interface Props {
   onToast: (msg: string, kind?: "info" | "error") => void;
   /** 編輯區需要鍵盤:暫時讓視窗可取得焦點並暫停自動收起(與搜尋框相同) */
   onInputFocus: (on: boolean) => void;
+  /** 通知外層是否正在編輯單張便條(編輯中隱藏上方搜尋列) */
+  onEditingChange?: (editing: boolean) => void;
 }
 
-export function NotesView({ data, query, onToast, onInputFocus }: Props) {
+export function NotesView({ data, query, onToast, onInputFocus, onEditingChange }: Props) {
   const [editing, setEditing] = useState<number | null>(null);
   const [text, setText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -74,8 +76,9 @@ export function NotesView({ data, query, onToast, onInputFocus }: Props) {
   // 離開編輯畫面時主動結束輸入狀態:編輯區被移除時瀏覽器不會觸發 blur
   useEffect(() => {
     if (editing === null) onInputFocus(false);
+    onEditingChange?.(editing !== null);
   }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onInputFocus(false), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { onInputFocus(false); onEditingChange?.(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (data ?? []).filter((n) => !q || n.text.toLowerCase().includes(q)), [data, q]);
