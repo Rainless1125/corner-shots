@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { evaluate, MAX_EXPR_LEN } from "./lib/calc";
 
 interface HistoryItem {
@@ -12,7 +11,7 @@ interface HistoryItem {
 
 const MAX_HISTORY = 20;
 
-interface PickedColor {
+export interface PickedColor {
   id: number;
   hex: string;
   r: number;
@@ -20,65 +19,80 @@ interface PickedColor {
   b: number;
 }
 
-const MAX_COLORS = 12;
+export const MAX_COLORS = 12;
 
-interface OcrItem {
+export interface OcrItem {
   id: number;
   text: string;
 }
 
-const MAX_OCRS = 12;
+export const MAX_OCRS = 12;
 
 /**
- * 計算機的輸入與歷史、取過的顏色、辨識過的文字都只放在記憶體(不寫檔):切換分頁、收起視窗都還在,關閉程式後清空。
+ * 計算機的輸入與歷史只放在記憶體(不寫檔):切換分頁、收起視窗都還在,關閉程式後清空。
  * 放在模組層級,分頁切走時元件卸載也不會遺失。
  */
-const memory = { expr: "", history: [] as HistoryItem[], colors: [] as PickedColor[], ocrs: [] as OcrItem[], nextId: 1 };
+const memory = { expr: "", history: [] as HistoryItem[], nextId: 1 };
 
-type Tool = "calc" | "color" | "ocr";
+export type Tool = "calc" | "color" | "ocr";
 const TOOLS: { id: Tool; label: string }[] = [
   { id: "calc", label: "計算機" },
   { id: "color", label: "螢幕取色" },
   { id: "ocr", label: "螢幕取字" },
 ];
 const TOOL_KEY = "corner-shots.tool";
-const loadTool = (): Tool => {
+export const loadTool = (): Tool => {
   try {
     const v = localStorage.getItem(TOOL_KEY);
     return v === "color" || v === "ocr" ? v : "calc";
   } catch { return "calc"; }
 };
+export const saveTool = (t: Tool) => {
+  try { localStorage.setItem(TOOL_KEY, t); } catch { /* 無法儲存時只影響下次預設 */ }
+};
 
 const rgbText = (c: { r: number; g: number; b: number }) => `rgb(${c.r}, ${c.g}, ${c.b})`;
 
 interface Props {
+  tool: Tool;
+  onSelectTool: (t: Tool) => void;
+  colors: PickedColor[];
+  onClearColors: () => void;
+  ocrs: OcrItem[];
+  onClearOcrs: () => void;
+  busy: boolean;
+  onPickColor: () => void;
+  onPickOcr: () => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   /** 輸入框需要鍵盤:暫時讓視窗可取得焦點並暫停自動收起(與搜尋框相同) */
   onInputFocus: (on: boolean) => void;
 }
 
 /** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色、螢幕取字,之後的小工具也放這裡) */
-export function ToolsView(props: Props) {
-  const [tool, setTool] = useState<Tool>(loadTool);
-  const choose = (t: Tool) => {
-    setTool(t);
-    try { localStorage.setItem(TOOL_KEY, t); } catch { /* 無法儲存時只影響下次預設 */ }
-  };
+export function ToolsView({
+  tool, onSelectTool, colors, onClearColors, ocrs, onClearOcrs, busy, onPickColor, onPickOcr, onToast, onInputFocus,
+}: Props) {
   return (
     <div className="tools">
       <div className="tool-tabs" role="tablist" aria-label="工具">
         {TOOLS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tool === t.id} className={tool === t.id ? "on" : ""} onClick={() => choose(t.id)}>
+          <button key={t.id} role="tab" aria-selected={tool === t.id} className={tool === t.id ? "on" : ""} onClick={() => onSelectTool(t.id)}>
             {t.label}
           </button>
         ))}
       </div>
-      {tool === "calc" ? <Calculator {...props} /> : tool === "color" ? <ColorPicker onToast={props.onToast} /> : <ScreenOcr onToast={props.onToast} />}
+      {tool === "calc" ? (
+        <Calculator onToast={onToast} onInputFocus={onInputFocus} />
+      ) : tool === "color" ? (
+        <ColorPicker colors={colors} onClear={onClearColors} busy={busy} onPick={onPickColor} onToast={onToast} />
+      ) : (
+        <ScreenOcr items={ocrs} onClear={onClearOcrs} busy={busy} onPick={onPickOcr} onToast={onToast} />
+      )}
     </div>
   );
 }
 
-function Calculator({ onToast, onInputFocus }: Props) {
+function Calculator({ onToast, onInputFocus }: Pick<Props, "onToast" | "onInputFocus">) {
   const [expr, setExpr] = useState(memory.expr);
   const [history, setHistory] = useState(memory.history);
   const input = useRef<HTMLInputElement>(null);
@@ -182,30 +196,9 @@ function Calculator({ onToast, onInputFocus }: Props) {
 }
 
 /** 螢幕取色:按下後視窗暫時收起,在螢幕上點一下取色(由後端的全螢幕覆蓋層處理),色碼自動複製 */
-function ColorPicker({ onToast }: Pick<Props, "onToast">) {
-  const [colors, setColors] = useState(memory.colors);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => { memory.colors = colors; }, [colors]);
-  useEffect(() => {
-    const subs = [
-      listen<{ hex: string; r: number; g: number; b: number }>("color-picked", (e) => {
-        const c = { ...e.payload, id: memory.nextId++ };
-        setColors((cs) => [c, ...cs.filter((x) => x.hex !== c.hex)].slice(0, MAX_COLORS));
-        onToast(`已複製 ${c.hex}`, "info");
-      }),
-      listen<string>("color-pick-failed", (e) => onToast(String(e.payload))),
-      // 取色結束(完成或取消)後視窗會重新出現
-      listen("popup-shown", () => setBusy(false)),
-    ];
-    return () => subs.forEach((s) => s.then((f) => f()));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const pick = () => {
-    setBusy(true);
-    invoke("pick_screen_color").catch((e) => { setBusy(false); onToast(String(e)); });
-  };
-
+function ColorPicker({ colors, onClear, busy, onPick, onToast }: {
+  colors: PickedColor[]; onClear: () => void; busy: boolean; onPick: () => void; onToast: Props["onToast"];
+}) {
   const copy = async (text: string) => {
     try {
       await invoke("copy_text", { text });
@@ -217,20 +210,20 @@ function ColorPicker({ onToast }: Pick<Props, "onToast">) {
 
   return (
     <section className="color">
-      <button className="pick-btn" onClick={pick} disabled={busy}>
+      <button className="pick-btn" onClick={onPick} disabled={busy}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <path d="M11.2 2.3a1.7 1.7 0 0 1 2.5 2.5l-1.6 1.6.6.6-1 1-.6-.6-4.8 4.8H4.6v-1.7l4.8-4.8-.6-.6 1-1 .6.6z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
           <path d="M4.6 11.4L2.6 13.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
         </svg>
         從螢幕取色
       </button>
-      <p className="pick-hint">按下後視窗會暫時收起,在螢幕上任何地方點一下就能取色,色碼會自動複製。Esc 或右鍵取消,方向鍵可以微調一格。</p>
+      <p className="pick-hint">按下後視窗會暫時收起,在螢幕上任何地方點一下就能取色,色碼會自動複製。Esc 或右鍵取消,方向鍵可以微調一格。也可在設定開啟全域快捷鍵直接取色。</p>
 
       {colors.length > 0 && (
         <>
           <h2 className="calc-head">
             最近
-            <button className="calc-clear" onClick={() => setColors([])}>清除</button>
+            <button className="calc-clear" onClick={onClear}>清除</button>
           </h2>
           <ul className="color-list">
             {colors.map((c) => (
@@ -248,30 +241,9 @@ function ColorPicker({ onToast }: Pick<Props, "onToast">) {
 }
 
 /** 螢幕取字:按下後視窗暫時收起,在螢幕上拖曳框選區域進行離線文字辨識,結果自動複製 */
-function ScreenOcr({ onToast }: Pick<Props, "onToast">) {
-  const [items, setItems] = useState(memory.ocrs);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => { memory.ocrs = items; }, [items]);
-  useEffect(() => {
-    const subs = [
-      listen<{ text: string }>("ocr-picked", (e) => {
-        const text = e.payload.text;
-        const item = { id: memory.nextId++, text };
-        setItems((xs) => [item, ...xs.filter((x) => x.text !== text)].slice(0, MAX_OCRS));
-        onToast(`已複製辨識文字(${[...text].length} 字)`, "info");
-      }),
-      listen<string>("ocr-failed", (e) => onToast(String(e.payload))),
-      listen("popup-shown", () => setBusy(false)),
-    ];
-    return () => subs.forEach((s) => s.then((f) => f()));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const pick = () => {
-    setBusy(true);
-    invoke("pick_screen_ocr").catch((e) => { setBusy(false); onToast(String(e)); });
-  };
-
+function ScreenOcr({ items, onClear, busy, onPick, onToast }: {
+  items: OcrItem[]; onClear: () => void; busy: boolean; onPick: () => void; onToast: Props["onToast"];
+}) {
   const copy = async (text: string) => {
     try {
       await invoke("copy_text", { text });
@@ -283,20 +255,20 @@ function ScreenOcr({ onToast }: Pick<Props, "onToast">) {
 
   return (
     <section className="ocr">
-      <button className="pick-btn" onClick={pick} disabled={busy}>
+      <button className="pick-btn" onClick={onPick} disabled={busy}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <path d="M2.5 5V3.5a1 1 0 0 1 1-1H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M5.5 6h5M8 6v4.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
         </svg>
         框選螢幕取字
       </button>
-      <p className="pick-hint">按下後視窗會暫時收起,拖曳框選螢幕上的文字區域即可離線辨識並自動複製。Esc 或右鍵取消。</p>
+      <p className="pick-hint">按下後視窗會暫時收起,拖曳框選螢幕上的文字區域即可離線辨識並自動複製。Esc 或右鍵取消。也可在設定開啟全域快捷鍵直接取字。</p>
 
       {items.length > 0 && (
         <>
           <h2 className="calc-head">
             最近
-            <button className="calc-clear" onClick={() => setItems([])}>清除</button>
+            <button className="calc-clear" onClick={onClear}>清除</button>
           </h2>
           <ul className="ocr-list">
             {items.map((it) => (

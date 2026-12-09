@@ -11,13 +11,42 @@ const release = (tag: string) => ({
 test("快捷鍵錄製:只有 Shift 會被拒絕;合法組合正確錄製,並在錄製前後暫停/恢復快捷鍵", async ({ app, page }) => {
   await app.open({}, "/?view=settings");
   const card = page.locator(".card", { hasText: "視窗與快捷鍵" });
-  await card.locator('input[role="switch"]').click();
-  await page.locator(".hotkey-rec").click();
+  const rec = card.getByRole("button", { name: "視窗快捷鍵" });
+  await card.locator('input[role="switch"]').nth(0).click();
+  await rec.click();
   await page.keyboard.press("Shift+KeyA");
   await expect(card.locator(".msg.error")).toContainText("至少要包含 Ctrl、Alt 或 Win");
   await page.keyboard.press("Control+Alt+KeyK");
-  await expect(page.locator(".hotkey-rec")).toHaveText("Ctrl + Alt + K");
+  await expect(rec).toHaveText("Ctrl + Alt + K");
   expect(await app.calls(/hotkey/)).toEqual(["suspend_hotkey", "resume_hotkey"]);
+});
+
+test("工具直達快捷鍵:可獨立開啟並錄製螢幕取字與螢幕取色快捷鍵,切換錄製不重複暫停", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  const card = page.locator(".card", { hasText: "視窗與快捷鍵" });
+  const ocrRec = card.getByRole("button", { name: "螢幕取字快捷鍵" });
+  const colorRec = card.getByRole("button", { name: "螢幕取色快捷鍵" });
+  await expect(ocrRec).toBeDisabled();
+  await expect(colorRec).toBeDisabled();
+
+  await card.locator('input[role="switch"]').nth(1).click();
+  await card.locator('input[role="switch"]').nth(2).click();
+  await expect(ocrRec).toBeEnabled();
+  await expect(colorRec).toBeEnabled();
+
+  // 先點取字錄製再直接改點取色錄製:只暫停一次,完成後恢復一次
+  await ocrRec.click();
+  await colorRec.click();
+  await page.keyboard.press("Control+Shift+KeyP");
+  await expect(colorRec).toHaveText("Ctrl + Shift + P");
+  expect(await app.calls(/hotkey/)).toEqual(["suspend_hotkey", "resume_hotkey"]);
+
+  await page.getByRole("button", { name: "儲存" }).click();
+  const [save] = await app.calls(/save_settings/);
+  expect(save).toContain('"ocrEnabled":true');
+  expect(save).toContain('"ocrKeys":"Ctrl+Alt+KeyO"');
+  expect(save).toContain('"colorEnabled":true');
+  expect(save).toContain('"colorKeys":"Ctrl+Shift+KeyP"');
 });
 
 test("儲存設定:送出關閉方式與快捷鍵", async ({ app, page }) => {
@@ -26,7 +55,7 @@ test("儲存設定:送出關閉方式與快捷鍵", async ({ app, page }) => {
   await page.getByRole("button", { name: "儲存" }).click();
   const [save] = await app.calls(/save_settings/);
   expect(save).toContain('"popup":{"closeMode":"button"}');
-  expect(save).toContain('"hotkey":{"enabled":false,"keys":"Ctrl+Alt+Space"}');
+  expect(save).toContain('"hotkey":{"enabled":false,"keys":"Ctrl+Alt+Space","ocrEnabled":false,"ocrKeys":"Ctrl+Alt+KeyO","colorEnabled":false,"colorKeys":"Ctrl+Alt+KeyC"}');
 });
 
 test("停用熱角開關:關閉時停用停留時間與熱區大小、保留角落選擇,還原預設會重新啟用", async ({ app, page }) => {

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::debuglog;
 use crate::hot_corner::SharedConfig;
@@ -26,20 +26,27 @@ struct Picked {
     text: String,
 }
 
-#[tauri::command]
-pub fn pick_screen_ocr(app: AppHandle, popup: State<'_, SharedPopup>, config: State<'_, SharedConfig>) {
-    let popup = popup.inner().clone();
+/// 啟動螢幕取字(可由工具分頁按鈕或全域快捷鍵呼叫)。
+/// `reopen_on_cancel`:使用者按 Esc/右鍵取消時是否仍要顯示彈出視窗(從介面點按鈕為 true,由快捷鍵直接呼叫且原本未開啟時為 false)。
+pub fn trigger(app: &AppHandle, reopen_on_cancel: bool) {
+    let popup = app.state::<SharedPopup>().inner().clone();
     // 已經在取色或取字中:忽略
     if !popup.begin_picking() {
         return;
     }
-    let config = config.inner().clone();
-    popup::hide(&app, &popup);
+    let config = app.state::<SharedConfig>().inner().clone();
+    let was_visible = popup.is_visible();
+    if was_visible {
+        popup::hide(app, &popup);
+    }
     let (app2, popup2, config2) = (app.clone(), popup.clone(), config.clone());
     let spawned = thread::Builder::new().name("screen-ocr".into()).spawn(move || {
-        thread::sleep(WAIT_FOR_HIDE);
+        if was_visible {
+            thread::sleep(WAIT_FOR_HIDE);
+        }
         let result = picker::run();
         popup2.end_picking();
+        let cancelled = matches!(result, Ok(None));
         match result {
             Ok(Some(text)) if text.trim().is_empty() => {
                 let _ = app2.emit(EVENT_FAILED, "框選區域內辨識不到文字".to_string());
@@ -56,14 +63,21 @@ pub fn pick_screen_ocr(app: AppHandle, popup: State<'_, SharedPopup>, config: St
                 let _ = app2.emit(EVENT_FAILED, e);
             }
         }
-        // 完成或取消後回到彈出視窗,方便查看結果或繼續操作
-        popup::show_at_cursor(&app2, &popup2, &config2);
+        // 完成/失敗後顯示彈出視窗呈現結果與提示;取消時只有原本開著視窗才重新顯示
+        if !cancelled || was_visible || reopen_on_cancel {
+            popup::show_at_cursor(&app2, &popup2, &config2);
+        }
     });
     if spawned.is_err() {
         popup.end_picking();
         let _ = app.emit(EVENT_FAILED, "無法開始螢幕取字".to_string());
-        popup::show_at_cursor(&app, &popup, &config);
+        popup::show_at_cursor(app, &popup, &config);
     }
+}
+
+#[tauri::command]
+pub fn pick_screen_ocr(app: AppHandle, _popup: State<'_, SharedPopup>, _config: State<'_, SharedConfig>) {
+    trigger(&app, true);
 }
 
 #[cfg(not(windows))]

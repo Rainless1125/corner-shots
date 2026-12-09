@@ -73,7 +73,7 @@ pub fn get_settings(
             hot_corner: cfg.lock().unwrap().clone(),
             clipboard: clips.settings(),
             popup: PopupSettings { close_mode: popup.close_mode() },
-            hotkey: hotkey_state.0.lock().unwrap().clone(),
+            hotkey: hotkey_state.settings(),
         },
         autostart: autostart::is_enabled(),
     }
@@ -95,9 +95,7 @@ pub fn save_settings(
         settings.hot_corner.dwell_ms,
     )?;
     rules::validate_clip_max(settings.clipboard.max_items)?;
-    if settings.hotkey.enabled {
-        rules::validate_hotkey(&settings.hotkey.keys)?;
-    }
+    hotkey::validate(&settings.hotkey)?;
     // 先註冊快捷鍵:被其他程式占用時整個儲存失敗,原本的設定(含快捷鍵)維持不變
     hotkey::apply(&app, &settings.hotkey)?;
     save_to_disk(&settings)?;
