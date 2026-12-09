@@ -73,7 +73,11 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
       if (st.fail[cmd]) throw st.fail[cmd];
       switch (cmd) {
         case "plugin:app|version": return st.version;
-        case "plugin:dialog|open": return st.dialogResult;
+        case "plugin:dialog|open": {
+          // 模擬 Windows 原生檔案選擇器搶走焦點,觸發目前輸入框的 blur
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          return st.dialogResult;
+        }
         case "get_settings": return st.settings;
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });

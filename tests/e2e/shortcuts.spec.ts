@@ -56,15 +56,19 @@ test("從檔案總管拖放資料夾進捷徑分頁即新增", async ({ app, pag
   await expect(page.locator(".toast")).toContainText("已新增 2 個捷徑");
 });
 
-test("新增捷徑表單:可用「選擇資料夾…」帶入路徑並暫停自動收起", async ({ app, page }) => {
+test("新增捷徑表單:可用「選擇資料夾…」帶入路徑,且原生對話框搶走焦點時不會關掉 hold", async ({ app, page }) => {
   await app.open({ tab: "shortcuts", shortcuts, dialogResult: "D:\\專案\\報表" });
   await app.show("leave");
   await page.locator(".sc-add").click();
   await page.getByRole("button", { name: "選擇資料夾…" }).click();
   await expect(page.locator(".sc-input").first()).toHaveValue("D:\\專案\\報表");
-  const calls = await app.calls(/plugin:dialog\|open|set_popup_hold/);
-  expect(calls).toContain('set_popup_hold {"hold":true}');
-  expect(calls.some((c) => c.startsWith("plugin:dialog|open") && c.includes('"directory":true'))).toBe(true);
+  const during = await app.calls(/plugin:dialog\|open|set_popup_hold/);
+  expect(during).toContain('set_popup_hold {"hold":true}');
+  expect(during.some((c) => c.startsWith("plugin:dialog|open") && c.includes('"directory":true'))).toBe(true);
+  // 對話框開啟與選完期間不應出現 hold:false(否則「移開即關」會在選完前把視窗收起)
+  const dialogIdx = during.findIndex((c) => c.startsWith("plugin:dialog|open"));
+  expect(during.slice(dialogIdx)).not.toContain('set_popup_hold {"hold":false}');
   await page.getByRole("button", { name: "新增", exact: true }).click();
   await expect(page.locator(".sc-name").last()).toHaveText("報表");
+  expect((await app.calls(/set_popup_hold/)).at(-1)).toBe('set_popup_hold {"hold":false}');
 });
