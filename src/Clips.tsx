@@ -26,6 +26,7 @@ interface ItemProps {
   autoClose: boolean;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
+  onEdit?: (e: ClipEntry) => void;
   /** 釘選分頁的拖曳排序(其他情況為 undefined) */
   sort?: {
     props: { "data-sort-id": number; onMouseDown: (e: React.MouseEvent) => void; style?: React.CSSProperties };
@@ -46,9 +47,21 @@ function Star({ filled }: { filled: boolean }) {
   );
 }
 
+/** 鉛筆圖示:編輯釘選內容 */
+function Pencil() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
+        d="M11.3 2.4a1.4 1.4 0 0 1 2 2l-7.5 7.5-2.6.6.6-2.6z"
+        fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: ItemProps) {
+function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, onEdit, sort }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -88,6 +101,12 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
     }
   };
 
+  const edit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHover();
+    onEdit?.(entry);
+  };
+
   return (
     <div
       data-sort-id={sort?.props["data-sort-id"]}
@@ -106,6 +125,11 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
       </div>
       <div className="feedback">{feedback === "copied" ? "已複製" : feedback === "error" ? "複製失敗" : ""}</div>
       <div className="clip-actions">
+        {pinned && onEdit && (
+          <button className="clip-btn edit" title="編輯" aria-label="編輯" onClick={edit}>
+            <Pencil />
+          </button>
+        )}
         <button
           className={`clip-btn pin ${pinned ? "on" : ""}`}
           title={pinned ? "取消釘選(移回「剪貼」分頁)" : "釘選到「釘選」分頁(會保存,重開程式後仍在)"}
@@ -121,6 +145,8 @@ function ClipItem({ entry, index, pinned, autoClose, onHover, onToast, sort }: I
   );
 }
 
+type PinForm = { mode: "add" } | { mode: "edit"; id: number };
+
 interface ViewProps {
   /** history:剪貼分頁(一般歷史,依日期分組);pins:釘選分頁(依釘選先後) */
   mode: "history" | "pins";
@@ -129,9 +155,29 @@ interface ViewProps {
   autoClose: boolean;
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
+  /** 釘選新增/編輯表單需要鍵盤:暫時讓視窗可取得焦點並暫停自動收起 */
+  onInputFocus: (on: boolean) => void;
 }
 
-export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: ViewProps) {
+export function ClipsView({ mode, data, query, autoClose, onHover, onToast, onInputFocus }: ViewProps) {
+  const [form, setForm] = useState<PinForm | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  // 視窗收起或切回歷史分頁時關閉表單
+  useEffect(() => {
+    if (!data || mode !== "pins") { setForm(null); setError(null); }
+  }, [data, mode]);
+
+  // 表單關閉或元件卸載時結束輸入狀態,避免視窗卡住不自動收起
+  const formOpen = form !== null;
+  useEffect(() => {
+    if (!formOpen) onInputFocus(false);
+  }, [formOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onInputFocus(false), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const q = query.trim().toLowerCase();
   const source = mode === "pins" ? data?.pins : data?.items;
   const filtered = useMemo(() => (source ?? []).filter((c) => !q || c.text.toLowerCase().includes(q)), [source, q]);
@@ -140,31 +186,87 @@ export function ClipsView({ mode, data, query, autoClose, onHover, onToast }: Vi
     [mode, filtered],
   );
 
-  // 釘選分頁可拖曳排序;搜尋中(只顯示部分項目)時停用
-  const sort = useDragSort(mode === "pins" ? filtered : [], mode === "pins" && !q, (ids) => {
+  // 釘選分頁可拖曳排序;搜尋中或正在新增/編輯時停用
+  const sort = useDragSort(mode === "pins" ? filtered : [], mode === "pins" && !q && !form, (ids) => {
     invoke("reorder_pins", { ids }).catch((e) => onToast(String(e)));
   });
 
   if (!data) return null;
+
+  const openForm = (f: PinForm, initial = "") => {
+    setForm(f);
+    setDraft(initial);
+    setError(null);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ block: "nearest" });
+      inputRef.current?.focus();
+    }, 0);
+  };
+  const closeForm = () => { setForm(null); setError(null); };
+
+  const submit = async () => {
+    try {
+      if (form?.mode === "edit") await invoke("update_pin", { id: form.id, text: draft });
+      else await invoke("add_pin", { text: draft });
+      closeForm();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
   const item = (c: ClipEntry, i: number) => (
     <ClipItem
       key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onHover={onHover} onToast={onToast}
+      onEdit={mode === "pins" ? (e) => openForm({ mode: "edit", id: e.id }, e.text) : undefined}
       sort={mode === "pins" ? { props: sort.rowProps(c.id), dragging: sort.draggingId === c.id, wasDragged: sort.wasDragged } : undefined}
     />
   );
   const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
 
   if (mode === "pins") {
-    if (data.pins.length === 0)
-      return (
-        <p className="hint">
-          還沒有釘選的文字。<br />
-          在「剪貼」分頁滑過一筆內容,按 ☆ 就能釘選到這裡。<br />
-          釘選的內容會保存下來,重開程式後仍在。
-        </p>
-      );
-    if (filtered.length === 0) return noMatch;
-    return <div className="clip-list" ref={sort.listRef}>{sort.sorted.map(item)}</div>;
+    return (
+      <div className="pins">
+        {form ? (
+          <div className="sc-form" ref={formRef}>
+            <textarea
+              ref={inputRef}
+              className="sc-input pin-input"
+              rows={3}
+              placeholder="輸入常用文字(例如地址、統編、常用回覆…)"
+              value={draft}
+              spellCheck={false}
+              onChange={(e) => { setDraft(e.target.value); setError(null); }}
+              onFocus={() => onInputFocus(true)}
+              onBlur={() => onInputFocus(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+                if (e.key === "Escape") { e.stopPropagation(); closeForm(); }
+              }}
+            />
+            {error && <p className="sc-error">{error}</p>}
+            <div className="sc-form-actions">
+              <span className="pin-hint">Ctrl+Enter {form.mode === "edit" ? "儲存" : "新增"}</span>
+              <button className="sc-btn" onClick={closeForm}>取消</button>
+              <button className="sc-btn primary" onClick={submit} disabled={!draft.trim()}>{form.mode === "edit" ? "儲存" : "新增"}</button>
+            </div>
+          </div>
+        ) : (
+          <button className="sc-add" onClick={() => openForm({ mode: "add" })}>
+            <span aria-hidden="true">＋</span> 新增釘選
+          </button>
+        )}
+
+        {data.pins.length === 0 && !form && (
+          <p className="hint">
+            還沒有釘選的文字。<br />
+            按「新增釘選」手動建立,或在「剪貼」分頁按 ☆ 釘選到這裡。<br />
+            釘選的內容會保存下來,重開程式後仍在。
+          </p>
+        )}
+        {data.pins.length > 0 && filtered.length === 0 && noMatch}
+        {filtered.length > 0 && <div className="clip-list" ref={sort.listRef}>{sort.sorted.map(item)}</div>}
+      </div>
+    );
   }
 
   if (!data.enabled) return <p className="hint">剪貼簿記錄已關閉,不會記錄新的文字。<br />可在系統匣 → 設定 開啟;「釘選」分頁的內容不受影響。</p>;

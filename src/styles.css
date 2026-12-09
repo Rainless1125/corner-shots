@@ -214,7 +214,10 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 /* 已釘選:星號一直顯示並用主題色 */
 .clip-btn.pin.on { opacity: 1; color: var(--accent); }
 .clip { padding-right: 60px; }
-.clip.is-pinned { box-shadow: inset 2px 0 0 var(--accent); }
+.clip.is-pinned { padding-right: 86px; box-shadow: inset 2px 0 0 var(--accent); }
+.pins { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+.pin-input { resize: vertical; min-height: 68px; max-height: 180px; line-height: 1.5; }
+.pin-hint { margin-right: auto; font-size: 11.5px; color: var(--text-dim); align-self: center; }
 
 /* 提示訊息:預設為錯誤(紅),is-info 為一般提示(主題色) */
 .toast {
@@ -350,6 +353,13 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 .sc-error { margin: 0; font-size: 12px; color: #f85149; }
 :root[data-theme="light"] .sc-error { color: #c42b1c; }
 .sc-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.sc-pick-row { display: flex; gap: 6px; }
+.sc-pick {
+  flex: 1; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--thumb-bg); color: var(--text); cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+.sc-pick:hover { background: var(--chip-hover); border-color: var(--accent); }
 .sc-btn { font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 6px; border: 0; cursor: pointer; background: var(--chip-hover); color: var(--text); }
 .sc-btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
 .sc-btn:disabled { opacity: 0.4; cursor: default; }
@@ -401,12 +411,13 @@ header .tabs button { flex: 1; }
 }
 .note-meta { margin-top: 4px; font-size: 11px; color: var(--text-dim); }
 .note-editor { height: 100%; display: flex; flex-direction: column; gap: 6px; }
-.note-bar { display: flex; align-items: center; gap: 8px; }
-.note-back, .note-del {
+.note-bar { display: flex; align-items: center; gap: 6px; }
+.note-back, .note-copy, .note-del {
   font: inherit; font-size: 12.5px; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer;
   background: var(--chip); color: var(--text); white-space: nowrap;
 }
-.note-back:hover, .note-del:hover { background: var(--chip-hover); }
+.note-back:hover, .note-copy:hover:not(:disabled), .note-del:hover { background: var(--chip-hover); }
+.note-copy:disabled { opacity: 0.4; cursor: default; }
 .note-del { color: #f85149; }
 :root[data-theme="light"] .note-del { color: #c42b1c; }
 .note-del.armed, .note-del.armed:hover { background: #c42b1c; color: #fff; }

@@ -110,6 +110,8 @@ pub fn run() {
             clipboard::clear_clips,
             clipboard::pin_clip,
             clipboard::unpin_clip,
+            clipboard::add_pin,
+            clipboard::update_pin,
             clipboard::reorder_pins,
             clipboard::list_files,
             clipboard::copy_files,

@@ -114,11 +114,35 @@ export function NotesView({ data, query, onToast, onInputFocus }: Props) {
   // ---------- 編輯畫面 ----------
   if (editing !== null) {
     const note = data.find((n) => n.id === editing);
+    const copyCurrent = async () => {
+      if (!text.trim()) return;
+      clearTimeout(timer.current);
+      try {
+        // 剛打完字可能還沒過 400ms 防抖,先存檔再複製以確保複製到最新全文
+        if (latest.current.dirty) {
+          latest.current.dirty = false;
+          await invoke("update_note", { id: editing, text });
+        }
+        await invoke("copy_note", { id: editing });
+        onToast("已複製全文", "info");
+      } catch (e) {
+        onToast(String(e));
+      }
+    };
     return (
       <div className="note-editor">
         <div className="note-bar">
           <button className="note-back" onClick={close}>← 全部便條</button>
           <span className="note-time">{note ? `${timeLabel(note.updatedMs)} 儲存` : ""}</span>
+          <button
+            className="note-copy"
+            disabled={!text.trim()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={copyCurrent}
+            title="複製全文"
+          >
+            複製全文
+          </button>
           <button
             className={`note-del ${confirmDelete ? "armed" : ""}`}
             onClick={() => (confirmDelete ? remove(editing) : setConfirmDelete(true))}

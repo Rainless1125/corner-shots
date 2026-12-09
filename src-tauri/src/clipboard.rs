@@ -294,6 +294,41 @@ pub fn unpin_clip(app: AppHandle, clips: State<'_, SharedClips>, id: u64) -> Res
     clips.save_pins()
 }
 
+fn pin_edit_err(e: cliplogic::PinEditError) -> String {
+    match e {
+        cliplogic::PinEditError::Empty => "請輸入內容".into(),
+        cliplogic::PinEditError::TooLong => "內容過長,無法釘選".into(),
+        cliplogic::PinEditError::Duplicate => "這段文字已經在釘選裡了".into(),
+        cliplogic::PinEditError::Full => format!("釘選最多 {} 筆", cliplogic::MAX_PINS),
+        cliplogic::PinEditError::NotFound => "找不到這筆釘選".into(),
+    }
+}
+
+/// 在「釘選」分頁手動新增一筆常用文字並存到 data/pins.json。
+#[tauri::command]
+pub fn add_pin(app: AppHandle, clips: State<'_, SharedClips>, text: String) -> Result<(), String> {
+    {
+        let id = clips.next_id();
+        let mut entries = clips.entries.lock().unwrap();
+        let mut pins = clips.pins.lock().unwrap();
+        cliplogic::add_pin(&mut entries, &mut pins, text, id, now_ms()).map_err(pin_edit_err)?;
+    }
+    let _ = app.emit(EVENT_CHANGED, ());
+    clips.save_pins()
+}
+
+/// 在「釘選」分頁編輯既有常用文字並存到 data/pins.json。
+#[tauri::command]
+pub fn update_pin(app: AppHandle, clips: State<'_, SharedClips>, id: u64, text: String) -> Result<(), String> {
+    {
+        let mut entries = clips.entries.lock().unwrap();
+        let mut pins = clips.pins.lock().unwrap();
+        cliplogic::update_pin(&mut entries, &mut pins, id, text, now_ms()).map_err(pin_edit_err)?;
+    }
+    let _ = app.emit(EVENT_CHANGED, ());
+    clips.save_pins()
+}
+
 // ---------------- 檔案分頁 ----------------
 
 #[tauri::command]

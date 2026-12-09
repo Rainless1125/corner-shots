@@ -70,6 +70,52 @@ pub fn unpin(history: &mut Vec<ClipEntry>, pins: &mut Vec<ClipEntry>, id: u64, n
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+pub enum PinEditError {
+    Empty,
+    TooLong,
+    Duplicate,
+    Full,
+    NotFound,
+}
+
+/// 手動新增釘選項目(加到尾端);若一般歷史中剛好有相同文字則一併移除避免重複。
+pub fn add_pin(history: &mut Vec<ClipEntry>, pins: &mut Vec<ClipEntry>, text: String, id: u64, now_ms: u64) -> Result<(), PinEditError> {
+    if text.trim().is_empty() {
+        return Err(PinEditError::Empty);
+    }
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(PinEditError::TooLong);
+    }
+    if pins.iter().any(|p| p.text == text) {
+        return Err(PinEditError::Duplicate);
+    }
+    if pins.len() >= MAX_PINS {
+        return Err(PinEditError::Full);
+    }
+    history.retain(|h| h.text != text);
+    pins.push(ClipEntry { id, text, copied_ms: now_ms });
+    Ok(())
+}
+
+/// 編輯既有釘選項目(維持原排序位置)。
+pub fn update_pin(history: &mut Vec<ClipEntry>, pins: &mut Vec<ClipEntry>, id: u64, text: String, now_ms: u64) -> Result<(), PinEditError> {
+    if text.trim().is_empty() {
+        return Err(PinEditError::Empty);
+    }
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(PinEditError::TooLong);
+    }
+    let pos = pins.iter().position(|p| p.id == id).ok_or(PinEditError::NotFound)?;
+    if pins.iter().any(|p| p.id != id && p.text == text) {
+        return Err(PinEditError::Duplicate);
+    }
+    history.retain(|h| h.text != text);
+    pins[pos].text = text;
+    pins[pos].copied_ms = now_ms;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +200,35 @@ mod tests {
         assert!(!push(&mut l, &[], "   \n\t".into(), 1, 1, 10));
         assert!(!push(&mut l, &[], "x".repeat(MAX_TEXT_BYTES + 1), 2, 2, 10));
         assert!(push(&mut l, &[], "x".repeat(MAX_TEXT_BYTES), 3, 3, 10));
+    }
+
+    #[test]
+    fn add_pin_validates_and_dedups_history() {
+        let mut h = vec![entry(1, "統編 12345678"), entry(2, "其他")];
+        let mut p = vec![];
+        assert_eq!(add_pin(&mut h, &mut p, "  \n ".into(), 10, 1), Err(PinEditError::Empty));
+        assert_eq!(add_pin(&mut h, &mut p, "x".repeat(MAX_TEXT_BYTES + 1), 10, 1), Err(PinEditError::TooLong));
+        add_pin(&mut h, &mut p, "統編 12345678".into(), 10, 100).unwrap();
+        assert_eq!(texts(&p), ["統編 12345678"]);
+        assert_eq!(texts(&h), ["其他"]); // 歷史裡的重複項目會一併移除
+        assert_eq!(add_pin(&mut h, &mut p, "統編 12345678".into(), 11, 101), Err(PinEditError::Duplicate));
+
+        let mut full: Vec<ClipEntry> = (0..MAX_PINS as u64).map(|i| entry(i, &format!("p{i}"))).collect();
+        assert_eq!(add_pin(&mut h, &mut full, "new".into(), 999, 200), Err(PinEditError::Full));
+    }
+
+    #[test]
+    fn update_pin_keeps_position_and_checks_conflicts() {
+        let mut h = vec![entry(1, "新地址")];
+        let mut p = vec![entry(10, "舊地址"), entry(11, "電話")];
+        assert_eq!(update_pin(&mut h, &mut p, 10, "  ".into(), 1), Err(PinEditError::Empty));
+        assert_eq!(update_pin(&mut h, &mut p, 99, "abc".into(), 1), Err(PinEditError::NotFound));
+        assert_eq!(update_pin(&mut h, &mut p, 10, "電話".into(), 1), Err(PinEditError::Duplicate));
+        // 改成自己原本內容允許
+        update_pin(&mut h, &mut p, 10, "舊地址".into(), 50).unwrap();
+        // 修改為新內容,維持在第 0 個位置並清理歷史重複
+        update_pin(&mut h, &mut p, 10, "新地址".into(), 60).unwrap();
+        assert_eq!(texts(&p), ["新地址", "電話"]);
+        assert!(h.is_empty());
     }
 }

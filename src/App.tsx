@@ -389,6 +389,7 @@ export default function App() {
               autoClose={closeMode === "leave"}
               onToast={showToast}
               onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
+              onInputFocus={searchFocus}
             />
           )}
       </div>
