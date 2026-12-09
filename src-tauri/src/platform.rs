@@ -497,3 +497,46 @@ pub fn reveal_in_explorer(_path: &str) -> Result<(), String> { Err("目前平台
 pub fn shell_open(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
 #[cfg(not(windows))]
 pub fn move_to_recycle_bin(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
+
+/// 取得本機日期時間(釘選動態變數用)。Windows 使用 GetLocalTime 遵循系統時區與夏令時間。
+#[cfg(windows)]
+pub fn local_now() -> crate::cliplogic::LocalNow {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    unsafe {
+        let mut st: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut st);
+        crate::cliplogic::LocalNow {
+            year: st.wYear,
+            month: st.wMonth as u8,
+            day: st.wDay as u8,
+            weekday: (st.wDayOfWeek % 7) as u8,
+            hour: st.wHour as u8,
+            minute: st.wMinute as u8,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_now() -> crate::cliplogic::LocalNow {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = (rem / 3600) as u8;
+    let minute = ((rem % 3600) / 60) as u8;
+    // 1970-01-01 為星期四 (4)
+    let weekday = ((days + 4).rem_euclid(7)) as u8;
+    // Howard Hinnant civil_from_days
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
+    let year = (y + if month <= 2 { 1 } else { 0 }) as u16;
+    crate::cliplogic::LocalNow { year, month, day, weekday, hour, minute }
+}

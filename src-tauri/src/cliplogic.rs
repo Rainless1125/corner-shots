@@ -116,6 +116,51 @@ pub fn update_pin(history: &mut Vec<ClipEntry>, pins: &mut Vec<ClipEntry>, id: u
     Ok(())
 }
 
+/// 本機日期時間(供釘選動態變數展開使用,由平台層取得)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalNow {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    /// 0 = 星期日 .. 6 = 星期六
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+const WEEKDAYS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+
+/// 檢查文字中是否包含支援的釘選動態變數
+pub fn has_pin_vars(text: &str) -> bool {
+    text.contains("{{date}}")
+        || text.contains("{{time}}")
+        || text.contains("{{datetime}}")
+        || text.contains("{{date8}}")
+        || text.contains("{{weekday}}")
+}
+
+/// 展開釘選內容中的動態變數(未定義的 `{{...}}` 原樣保留):
+/// - `{{date}}` -> `YYYY-MM-DD`
+/// - `{{time}}` -> `HH:MM`
+/// - `{{datetime}}` -> `YYYY-MM-DD HH:MM`
+/// - `{{date8}}` -> `YYYYMMDD`
+/// - `{{weekday}}` -> `週日`..`週六`
+pub fn expand_pin_vars(text: &str, now: LocalNow) -> String {
+    if !has_pin_vars(text) {
+        return text.to_string();
+    }
+    let date = format!("{:04}-{:02}-{:02}", now.year, now.month, now.day);
+    let time = format!("{:02}:{:02}", now.hour, now.minute);
+    let datetime = format!("{date} {time}");
+    let date8 = format!("{:04}{:02}{:02}", now.year, now.month, now.day);
+    let weekday = WEEKDAYS.get((now.weekday % 7) as usize).copied().unwrap_or("");
+    text.replace("{{datetime}}", &datetime)
+        .replace("{{date8}}", &date8)
+        .replace("{{date}}", &date)
+        .replace("{{time}}", &time)
+        .replace("{{weekday}}", weekday)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +275,17 @@ mod tests {
         update_pin(&mut h, &mut p, 10, "新地址".into(), 60).unwrap();
         assert_eq!(texts(&p), ["新地址", "電話"]);
         assert!(h.is_empty());
+    }
+
+    #[test]
+    fn expand_pin_vars_replaces_supported_tokens_only() {
+        let now = LocalNow { year: 2026, month: 4, day: 7, weekday: 2, hour: 9, minute: 5 };
+        assert!(has_pin_vars("日報 {{date}}"));
+        assert!(!has_pin_vars("純文字 {{unknown}}"));
+        assert_eq!(
+            expand_pin_vars("{{date}} ({{weekday}}) {{time}} / {{datetime}} / {{date8}}_log {{unknown}}", now),
+            "2026-04-07 (週二) 09:05 / 2026-04-07 09:05 / 20260407_log {{unknown}}"
+        );
+        assert_eq!(expand_pin_vars("{{date}}~{{date}}", now), "2026-04-07~2026-04-07");
     }
 }

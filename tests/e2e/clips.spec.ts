@@ -72,3 +72,24 @@ test("釘選分頁可直接手動新增與編輯,重複內容顯示錯誤並正�
   const focusCalls = await app.calls(/set_popup_focusable/);
   expect(focusCalls.at(-1)).toBe('set_popup_focusable {"focusable":false}');
 });
+
+test("釘選動態變數:可點快捷按鈕插入並即時預覽,儲存後顯示動態標籤且 hover 顯示展開結果", async ({ app, page }) => {
+  await app.open({ tab: "pins", pins: [] });
+  await app.show("button");
+  await page.getByRole("button", { name: "新增釘選" }).click();
+  const textarea = page.locator(".pin-input");
+  await textarea.fill("日報 ");
+  await page.getByRole("button", { name: "{{date}}", exact: true }).click();
+  await expect(textarea).toHaveValue("日報 {{date}}");
+  await expect(textarea).toBeFocused();
+  await expect(page.locator(".pin-preview")).toContainText(/日報 \d{4}-\d{2}-\d{2}/);
+
+  await page.getByRole("button", { name: "新增", exact: true }).click();
+  await expect(page.locator(".clip-text")).toHaveText(["日報 {{date}}"]);
+  await expect(page.locator(".clip-badge")).toHaveText(["動態"]);
+
+  // hover 後預覽區應顯示展開後的日期結果
+  await page.locator(".clip").first().hover();
+  await expect(page.locator(".preview.is-open .preview-text")).toContainText(/日報 \d{4}-\d{2}-\d{2}/);
+  await expect(page.locator(".preview.is-open .preview-name")).toContainText("動態變數預覽");
+});

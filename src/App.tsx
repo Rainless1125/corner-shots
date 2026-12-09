@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { groupByDay } from "./lib/group";
+import { expandPinVars, hasPinVars } from "./lib/pinVars";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
 import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
@@ -40,7 +41,7 @@ function ThemeIcon({ theme }: { theme: Theme }) {
     </svg>
   );
 }
-type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry } | null;
+type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry; pinned: boolean } | null;
 
 interface ShotItem { id: string; path: string; name: string; modifiedMs: number }
 interface ListResult { folder: string; exists: boolean; items: ShotItem[] }
@@ -477,7 +478,7 @@ export default function App() {
               autoClose={closeMode === "leave"}
               onAutoHide={scheduleAutoHide}
               onToast={showToast}
-              onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
+              onHover={(c) => setPreview(c ? { kind: "clip", entry: c, pinned: tab === "pins" } : null)}
               onInputFocus={searchFocus}
             />
           )}
@@ -510,12 +511,18 @@ export default function App() {
             <div className="preview-name">{preview.item.name}</div>
           </>
         )}
-        {preview?.kind === "clip" && (
-          <>
-            <pre className="preview-text">{preview.entry.text.slice(0, 4000)}</pre>
-            <div className="preview-name">{preview.entry.text.length.toLocaleString()} 字</div>
-          </>
-        )}
+        {preview?.kind === "clip" && (() => {
+          const isDynamic = preview.pinned && hasPinVars(preview.entry.text);
+          const shownText = isDynamic ? expandPinVars(preview.entry.text) : preview.entry.text;
+          return (
+            <>
+              <pre className="preview-text">{shownText.slice(0, 4000)}</pre>
+              <div className="preview-name">
+                {isDynamic ? `動態變數預覽 · ${shownText.length.toLocaleString()} 字` : `${preview.entry.text.length.toLocaleString()} 字`}
+              </div>
+            </>
+          );
+        })()}
       </div>
     </main>
   );

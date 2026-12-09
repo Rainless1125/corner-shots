@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
+import { expandPinVars, hasPinVars, PIN_VARS } from "./lib/pinVars";
 import { useDragSort } from "./lib/useDragSort";
 
 export interface ClipEntry { id: number; text: string; copiedMs: number }
@@ -69,6 +70,7 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(feedbackTimer.current); }, []);
 
   const cancelHover = () => { clearTimeout(timer.current); onHover(null); };
+  const dynamic = pinned && hasPinVars(entry.text);
 
   // 點擊:放回剪貼簿,顯示回饋後收起視窗(與點選截圖的行為一致),由使用者自行 Ctrl+V 貼上
   const copy = async () => {
@@ -116,14 +118,15 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
       className={`clip ${pinned ? "is-pinned" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title="點擊複製"
+      title={dynamic ? "點擊複製(自動帶入目前日期／時間)" : "點擊複製"}
       onClick={copy}
-      onMouseEnter={() => { if (isLong(entry.text)) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
+      onMouseEnter={() => { if (isLong(entry.text) || dynamic) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
       onMouseLeave={cancelHover}
     >
       <div className="clip-text">{entry.text.slice(0, SHOW_CHARS)}</div>
       <div className="clip-meta">
         {!pinned && <span>{hhmm(entry.copiedMs)}</span>}
+        {dynamic && <span className="clip-badge">動態</span>}
         {entry.text.length > SHOW_CHARS && <span>{entry.text.length.toLocaleString()} 字</span>}
       </div>
       <div className="feedback">{feedback === "copied" ? "已複製" : feedback === "error" ? "複製失敗" : ""}</div>
@@ -208,6 +211,21 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   };
   const closeForm = () => { setForm(null); setError(null); };
 
+  const insertVar = (token: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const next = draft.slice(0, start) + token + draft.slice(end);
+    setDraft(next);
+    setError(null);
+    window.setTimeout(() => {
+      if (!inputRef.current) return;
+      inputRef.current.focus();
+      const pos = start + token.length;
+      inputRef.current.setSelectionRange(pos, pos);
+    }, 0);
+  };
+
   const submit = async () => {
     try {
       if (form?.mode === "edit") await invoke("update_pin", { id: form.id, text: draft });
@@ -228,6 +246,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
 
   if (mode === "pins") {
+    const draftDynamic = hasPinVars(draft);
     return (
       <div className="pins">
         {form ? (
@@ -236,7 +255,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
               ref={inputRef}
               className="sc-input pin-input"
               rows={3}
-              placeholder="輸入常用文字(例如地址、統編、常用回覆…)"
+              placeholder="輸入常用文字(例如地址、統編,或搭配 {{date}} 動態變數…)"
               value={draft}
               spellCheck={false}
               onChange={(e) => { setDraft(e.target.value); setError(null); }}
@@ -247,11 +266,31 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
                 if (e.key === "Escape") { e.stopPropagation(); closeForm(); }
               }}
             />
+            <div className="pin-vars" aria-label="插入動態變數">
+              {PIN_VARS.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  className="pin-var-chip"
+                  title={`插入 ${v.desc}：${expandPinVars(v.token)}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertVar(v.token)}
+                >
+                  {v.token}
+                </button>
+              ))}
+            </div>
+            {draftDynamic && (
+              <div className="pin-preview" title="點擊複製時會依當下本機時間自動替換">
+                <b>預覽</b>
+                <span>{expandPinVars(draft).slice(0, 160)}</span>
+              </div>
+            )}
             {error && <p className="sc-error">{error}</p>}
             <div className="sc-form-actions">
               <span className="pin-hint">Ctrl+Enter {form.mode === "edit" ? "儲存" : "新增"}</span>
-              <button className="sc-btn" onClick={closeForm}>取消</button>
-              <button className="sc-btn primary" onClick={submit} disabled={!draft.trim()}>{form.mode === "edit" ? "儲存" : "新增"}</button>
+              <button className="sc-btn" onMouseDown={(e) => e.preventDefault()} onClick={closeForm}>取消</button>
+              <button className="sc-btn primary" onMouseDown={(e) => e.preventDefault()} onClick={submit} disabled={!draft.trim()}>{form.mode === "edit" ? "儲存" : "新增"}</button>
             </div>
           </div>
         ) : (
@@ -263,7 +302,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
         {data.pins.length === 0 && !form && (
           <p className="hint">
             還沒有釘選的文字。<br />
-            按「新增釘選」手動建立,或在「剪貼」分頁按 ☆ 釘選到這裡。<br />
+            按「新增釘選」手動建立(支援 <code>{"{{date}}"}</code>、<code>{"{{time}}"}</code> 等動態變數),或在「剪貼」分頁按 ☆ 釘選到這裡。<br />
             釘選的內容會保存下來,重開程式後仍在。
           </p>
         )}

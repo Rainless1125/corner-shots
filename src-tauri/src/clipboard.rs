@@ -39,6 +39,8 @@ pub struct ClipHistory {
     pins: Mutex<Vec<ClipEntry>>,
     /// 在檔案總管複製的檔案/資料夾(只存在記憶體)
     files: Mutex<Vec<FileEntry>>,
+    /// 點選含動態變數的釘選項目後,一次性略過背景監看回寫進一般歷史
+    suppressed_text: Mutex<Option<String>>,
     next_id: AtomicU64,
 }
 
@@ -87,6 +89,7 @@ impl ClipHistory {
             entries: Mutex::new(Vec::new()),
             pins: Mutex::new(Vec::new()),
             files: Mutex::new(Vec::new()),
+            suppressed_text: Mutex::new(None),
             next_id: AtomicU64::new(1),
         });
         me.load_pins();
@@ -158,6 +161,11 @@ impl ClipHistory {
     }
 
     fn push(&self, text: String) -> bool {
+        if let Some(sup) = self.suppressed_text.lock().unwrap().take() {
+            if sup == text {
+                return false;
+            }
+        }
         let max = self.settings().max_items;
         let id = self.next_id();
         // 鎖定順序一律「歷史 → 釘選」,與 pin_clip / unpin_clip / find 一致,避免死結
@@ -182,10 +190,13 @@ impl ClipHistory {
             .collect()
     }
 
-    /// 在一般歷史與釘選中找文字
-    fn find(&self, id: u64) -> Option<String> {
+    /// 在一般歷史與釘選中找文字,同時回傳是否為釘選項目(只有釘選項目會展開動態變數)
+    fn find(&self, id: u64) -> Option<(String, bool)> {
         let in_list = |l: &Vec<ClipEntry>| l.iter().find(|e| e.id == id).map(|e| e.text.clone());
-        in_list(&self.entries.lock().unwrap()).or_else(|| in_list(&self.pins.lock().unwrap()))
+        if let Some(t) = in_list(&self.entries.lock().unwrap()) {
+            return Some((t, false));
+        }
+        in_list(&self.pins.lock().unwrap()).map(|t| (t, true))
     }
 }
 
@@ -235,11 +246,24 @@ pub fn list_clipboard(clips: State<'_, SharedClips>) -> ClipList {
     ClipList { enabled: clips.settings().enabled, pins, items }
 }
 
-/// 把歷史中的一筆放回剪貼簿。收起視窗由前端在顯示回饋後處理,與點選截圖的行為一致。
+/// 把歷史中的一筆放回剪貼簿。釘選項目若含 `{{date}}` 等動態變數,會於複製當下依本機時間展開。
 #[tauri::command]
 pub fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
-    let text = clips.find(id).ok_or("找不到這筆內容")?;
-    crate::actions::with_clipboard(|c| c.set_text(text.clone()))
+    let (raw, is_pin) = clips.find(id).ok_or("找不到這筆內容")?;
+    let text = if is_pin {
+        cliplogic::expand_pin_vars(&raw, platform::local_now())
+    } else {
+        raw.clone()
+    };
+    let expanded_changed = is_pin && text != raw;
+    if expanded_changed {
+        *clips.suppressed_text.lock().unwrap() = Some(text.clone());
+    }
+    let res = crate::actions::with_clipboard(|c| c.set_text(text.clone()));
+    if res.is_err() && expanded_changed {
+        *clips.suppressed_text.lock().unwrap() = None;
+    }
+    res
 }
 
 /// 刪除一筆(一般歷史或釘選皆可;刪除釘選會同步更新 pins.json)。
