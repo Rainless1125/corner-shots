@@ -162,3 +162,19 @@ test("螢幕取字失敗或辨識不到文字時顯示原因", async ({ app, pag
   await app.emit("ocr-failed", "框選區域內辨識不到文字");
   await expect(page.locator(".toast")).toHaveText("框選區域內辨識不到文字");
 });
+
+test("在非工具分頁透過全域快捷鍵完成螢幕取字或取色時,會自動切到對應工具顯示結果與提示", async ({ app, page }) => {
+  await app.open({ tab: "shots" });
+  await app.emit("ocr-picked", { text: "全域快捷鍵辨識成功" });
+  await app.show("button");
+  await expect(page.getByRole("tab", { name: "工具" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "螢幕取字" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".ocr-text")).toHaveText(["全域快捷鍵辨識成功"]);
+  await expect(page.locator(".toast")).toHaveText("已複製辨識文字(9 字)");
+
+  await page.getByRole("tab", { name: "截圖" }).click();
+  await app.emit("color-picked", { hex: "#FF6600", r: 255, g: 102, b: 0 });
+  await expect(page.getByRole("tab", { name: "螢幕取色" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".color-list li button:first-of-type")).toHaveText(["#FF6600"]);
+  await expect(page.locator(".toast")).toHaveText("已複製 #FF6600");
+});

@@ -47,7 +47,7 @@ pub fn run() {
     let hotkey_settings = loaded.hotkey.clone();
 
     let library = library::Library::new(loaded.library);
-    let clips = clipboard::ClipHistory::new(loaded.clipboard);
+    let clips = clipboard::ClipHistory::new(loaded.clipboard, loaded.pin_vars);
     let shortcut_store = shortcuts::ShortcutStore::load();
     let note_store = notes::NoteStore::load();
 
@@ -56,7 +56,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_popup(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(hotkey::plugin())
-        .manage(hotkey::HotkeyState(Mutex::new(hotkey_settings)))
+        .manage(hotkey::HotkeyState::new(hotkey_settings))
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, responder| {
             library::handle_thumb_request(ctx.app_handle(), req, responder);
         })

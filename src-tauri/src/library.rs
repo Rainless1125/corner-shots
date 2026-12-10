@@ -229,17 +229,33 @@ fn make_thumbnail(src: &Path, edge: u32) -> Result<Vec<u8>, String> {
 }
 
 /// thumb 協定:`thumb://localhost/<id>`(Windows 為 `http://thumb.localhost/<id>`)
+/// - `<id>` / `<id>.l`:截圖縮圖 / hover 預覽大圖(JPEG)
+/// - `clip-<id>` / `clip-<id>.l`:記憶體中的剪貼簿圖片縮圖 / 原圖預覽(PNG)
 pub fn handle_thumb_request(
     app: &AppHandle,
     request: tauri::http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
-    // `<id>` 為縮圖,`<id>.l` 為 hover 預覽用的大圖
     let raw = request.uri().path().trim_matches('/').to_string();
     let (id, large) = match raw.strip_suffix(".l") {
         Some(id) => (id.to_string(), true),
         None => (raw, false),
     };
+    if let Some(clip_id) = id.strip_prefix("clip-").and_then(|s| s.parse::<u64>().ok()) {
+        let clips = app.state::<crate::clipboard::SharedClips>().inner().clone();
+        thread::spawn(move || {
+            let resp = match clips.image_bytes(clip_id, large) {
+                Some(bytes) => Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "no-store")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body((*bytes).clone()),
+                None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()),
+            };
+            responder.respond(resp.unwrap());
+        });
+        return;
+    }
     let lib = app.state::<SharedLibrary>().inner().clone();
     thread::spawn(move || {
         let resp = match lib.thumbnail(&id, large) {

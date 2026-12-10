@@ -1,18 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { loadTheme, resolveDark } from "./lib/theme";
+import { CUSTOM_PIN_VARS, EMPTY_PIN_VARS, type PinVarsValues } from "./lib/pinVars";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { UpdateCard } from "./UpdateCard";
 
 type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+type HotkeyKind = "popup" | "ocr" | "color";
+interface HotkeyConfig {
+  enabled: boolean;
+  keys: string;
+  ocrEnabled: boolean;
+  ocrKeys: string;
+  colorEnabled: boolean;
+  colorKeys: string;
+}
 interface SettingsData {
   library: { folder: string; maxItems: number };
   hotCorner: { enabled: boolean; corner: Corner; edgePx: number; dwellMs: number };
   clipboard: { enabled: boolean; maxItems: number };
   popup: { closeMode: "leave" | "button" };
-  hotkey: { enabled: boolean; keys: string };
+  hotkey: HotkeyConfig;
+  pinVars: PinVarsValues;
   autostart: boolean;
 }
 
@@ -25,7 +36,10 @@ const CORNERS: { id: Corner; label: string }[] = [
 
 const DEFAULTS = {
   maxItems: 60, hotCornerEnabled: true, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
-  closeMode: "leave" as const, hotkeyEnabled: false, hotkeyKeys: "Ctrl+Alt+Space",
+  closeMode: "leave" as const,
+  hotkeyEnabled: false, hotkeyKeys: "Ctrl+Alt+Space",
+  ocrEnabled: false, ocrKeys: "Ctrl+Alt+KeyO",
+  colorEnabled: false, colorKeys: "Ctrl+Alt+KeyC",
 };
 
 const CLOSE_MODES: { id: "leave" | "button"; label: string; desc: string }[] = [
@@ -38,6 +52,32 @@ export default function Settings() {
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [hotkeyHint, setHotkeyHint] = useState<string | null>(null);
+  const [recording, setRecording] = useState<HotkeyKind | null>(null);
+  const suspendedRef = useRef(false);
+
+  const beginRecord = (kind: HotkeyKind) => {
+    setHotkeyHint(null);
+    if (!suspendedRef.current) {
+      suspendedRef.current = true;
+      invoke("suspend_hotkey");
+    }
+    setRecording(kind);
+  };
+
+  const endRecord = () => {
+    setRecording(null);
+    if (suspendedRef.current) {
+      suspendedRef.current = false;
+      invoke("resume_hotkey");
+    }
+  };
+
+  useEffect(() => () => {
+    if (suspendedRef.current) {
+      suspendedRef.current = false;
+      invoke("resume_hotkey");
+    }
+  }, []);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -51,7 +91,9 @@ export default function Settings() {
     const unTheme = listen<boolean>("theme-changed", (e) => {
       document.documentElement.dataset.theme = e.payload ? "dark" : "light";
     });
-    invoke<SettingsData>("get_settings").then(setData).catch((e) => setStatus({ kind: "error", text: String(e) }));
+    invoke<SettingsData>("get_settings")
+      .then((s) => setData({ ...s, pinVars: { ...EMPTY_PIN_VARS, ...(s.pinVars ?? {}) } }))
+      .catch((e) => setStatus({ kind: "error", text: String(e) }));
     return () => {
       window.removeEventListener("storage", onStorage);
       mq.removeEventListener("change", syncTheme);
@@ -73,8 +115,18 @@ export default function Settings() {
   };
 
   const save = async () => {
+    endRecord();
     try {
-      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner, clipboard: data.clipboard, popup: data.popup, hotkey: data.hotkey } });
+      await invoke("save_settings", {
+        settings: {
+          library: data.library,
+          hotCorner: data.hotCorner,
+          clipboard: data.clipboard,
+          popup: data.popup,
+          hotkey: data.hotkey,
+          pinVars: data.pinVars,
+        },
+      });
       setDirty(false);
       setStatus({ kind: "ok", text: "已儲存,立即生效" });
     } catch (e) {
@@ -91,15 +143,21 @@ export default function Settings() {
     }
   };
 
-  const reset = () =>
+  const reset = () => {
+    endRecord();
     patch((d) => ({
       ...d,
       library: { ...d.library, maxItems: DEFAULTS.maxItems },
       hotCorner: { enabled: DEFAULTS.hotCornerEnabled, corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
       clipboard: { enabled: DEFAULTS.clipEnabled, maxItems: DEFAULTS.clipMax },
       popup: { closeMode: DEFAULTS.closeMode },
-      hotkey: { enabled: DEFAULTS.hotkeyEnabled, keys: DEFAULTS.hotkeyKeys },
+      hotkey: {
+        enabled: DEFAULTS.hotkeyEnabled, keys: DEFAULTS.hotkeyKeys,
+        ocrEnabled: DEFAULTS.ocrEnabled, ocrKeys: DEFAULTS.ocrKeys,
+        colorEnabled: DEFAULTS.colorEnabled, colorKeys: DEFAULTS.colorKeys,
+      },
     }));
+  };
 
   return (
     <div className="settings">
@@ -189,27 +247,91 @@ export default function Settings() {
           </span>
           <input
             type="checkbox" role="switch" checked={data.hotkey.enabled}
-            onChange={(e) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, enabled: e.target.checked } }))}
+            onChange={(e) => {
+              if (!e.target.checked && recording === "popup") endRecord();
+              patch((d) => ({ ...d, hotkey: { ...d.hotkey, enabled: e.target.checked } }));
+            }}
           />
         </label>
         <div className="field">
-          <span>快捷鍵</span>
+          <span>視窗快捷鍵</span>
           <HotkeyRecorder
             value={data.hotkey.keys}
             disabled={!data.hotkey.enabled}
+            recording={recording === "popup"}
+            ariaLabel="視窗快捷鍵"
+            onStart={() => beginRecord("popup")}
+            onStop={endRecord}
             onHint={setHotkeyHint}
             onChange={(keys) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, keys } }))}
           />
         </div>
-        {hotkeyHint && <p className="msg error" style={{ margin: "6px 0 0" }}>{hotkeyHint}</p>}
+
+        <hr className="card-sep" />
+
+        <label className="switch-row">
+          <span>
+            快捷鍵直接螢幕取字
+            <small>不需先開啟視窗,按下直接凍結畫面框選文字並離線辨識複製。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.hotkey.ocrEnabled}
+            onChange={(e) => {
+              if (!e.target.checked && recording === "ocr") endRecord();
+              patch((d) => ({ ...d, hotkey: { ...d.hotkey, ocrEnabled: e.target.checked } }));
+            }}
+          />
+        </label>
+        <div className="field">
+          <span>螢幕取字快捷鍵</span>
+          <HotkeyRecorder
+            value={data.hotkey.ocrKeys}
+            disabled={!data.hotkey.ocrEnabled}
+            recording={recording === "ocr"}
+            ariaLabel="螢幕取字快捷鍵"
+            onStart={() => beginRecord("ocr")}
+            onStop={endRecord}
+            onHint={setHotkeyHint}
+            onChange={(ocrKeys) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, ocrKeys } }))}
+          />
+        </div>
+
+        <label className="switch-row" style={{ marginTop: 14 }}>
+          <span>
+            快捷鍵直接螢幕取色
+            <small>不需先開啟視窗,按下直接開啟放大鏡取色並複製色碼。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.hotkey.colorEnabled}
+            onChange={(e) => {
+              if (!e.target.checked && recording === "color") endRecord();
+              patch((d) => ({ ...d, hotkey: { ...d.hotkey, colorEnabled: e.target.checked } }));
+            }}
+          />
+        </label>
+        <div className="field">
+          <span>螢幕取色快捷鍵</span>
+          <HotkeyRecorder
+            value={data.hotkey.colorKeys}
+            disabled={!data.hotkey.colorEnabled}
+            recording={recording === "color"}
+            ariaLabel="螢幕取色快捷鍵"
+            onStart={() => beginRecord("color")}
+            onStop={endRecord}
+            onHint={setHotkeyHint}
+            onChange={(colorKeys) => patch((d) => ({ ...d, hotkey: { ...d.hotkey, colorKeys } }))}
+          />
+        </div>
+
+        {hotkeyHint && <p className="msg error" style={{ margin: "8px 0 0" }}>{hotkeyHint}</p>}
       </section>
 
       <section className="card">
         <h2>剪貼簿歷史</h2>
         <label className="switch-row">
           <span>
-            記錄剪貼簿(文字與檔案)
-            <small>在檔案總管複製(Ctrl+C)的檔案會記錄在「檔案」分頁。一般歷史與檔案清單只保存在記憶體,結束程式就清空。密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。按 ☆ 釘選的內容會移到「釘選」分頁並保存到 data\pins.json,不受關閉或清除影響。</small>
+            記錄剪貼簿(文字、圖片與檔案)
+            <small>文字與圖片會記錄在「剪貼」分頁(圖片僅暫存於記憶體,最多 15 張 / 32 MB),檔案總管複製(Ctrl+C)的檔案會記錄在「檔案」分頁。一般歷史與檔案清單結束程式就清空;密碼管理器複製的內容會自動略過。關閉時會清空目前的歷史。按 ☆ 釘選的文字會移到「釘選」分頁並保存到 data\pins.json,不受關閉或清除影響。</small>
           </span>
           <input
             type="checkbox" role="switch" checked={data.clipboard.enabled}
@@ -217,13 +339,46 @@ export default function Settings() {
           />
         </label>
         <label className="field">
-          <span>保留最近筆數(文字、檔案各自計算)</span>
+          <span>保留最近筆數(剪貼、檔案各自計算)</span>
           <input
             type="number" min={1} max={500} className="num" disabled={!data.clipboard.enabled}
             value={data.clipboard.maxItems}
             onChange={(e) => patch((d) => ({ ...d, clipboard: { ...d.clipboard, maxItems: Number(e.target.value) } }))}
           />
         </label>
+      </section>
+
+      <section className="card">
+        <h2>釘選自訂變數</h2>
+        <p className="card-desc">在「釘選」分頁寫入下方變數(例如 <code>{"{{MyName}}"}</code>),點擊複製時會自動替換為這裡填寫的內容;僅保存在本機 <code>data\settings.json</code>。</p>
+        <div className="var-grid">
+          {CUSTOM_PIN_VARS.map((v) => (
+            <label key={v.field} className="var-field">
+              <span className="var-label">
+                {v.label}
+                <code>{v.token}</code>
+              </span>
+              {v.multiline ? (
+                <textarea
+                  className="text var-area"
+                  rows={2}
+                  value={data.pinVars[v.field]}
+                  placeholder={v.placeholder}
+                  spellCheck={false}
+                  onChange={(e) => patch((d) => ({ ...d, pinVars: { ...d.pinVars, [v.field]: e.target.value } }))}
+                />
+              ) : (
+                <input
+                  className="text"
+                  value={data.pinVars[v.field]}
+                  placeholder={v.placeholder}
+                  spellCheck={false}
+                  onChange={(e) => patch((d) => ({ ...d, pinVars: { ...d.pinVars, [v.field]: e.target.value } }))}
+                />
+              )}
+            </label>
+          ))}
+        </div>
       </section>
 
       <section className="card">

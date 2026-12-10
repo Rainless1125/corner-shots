@@ -234,11 +234,15 @@ pub fn fullscreen_app_active() -> bool {
 pub enum ClipRead {
     /// 剪貼簿正被其他程式開著,稍後再試
     Busy,
-    /// 不是文字或檔案、太大,或來源要求不要記錄(密碼管理器等)
+    /// 不是文字、圖片或檔案、太大,或來源要求不要記錄(密碼管理器等)
     Skip,
     Text(String),
     /// 在檔案總管複製的檔案/資料夾(CF_HDROP)
     Files(Vec<String>),
+    /// 剪貼簿已有現成 PNG 資料(Win+Shift+S、瀏覽器複製圖片等)
+    ImagePng(Vec<u8>),
+    /// 透過 CF_DIB / CF_DIBV5 讀取到的 RGBA 圖片
+    ImageRgba { width: u32, height: u32, rgba: Vec<u8> },
 }
 
 #[cfg(windows)]
@@ -256,7 +260,8 @@ pub fn clipboard_sequence() -> u32 {
     0
 }
 
-/// 讀取剪貼簿的檔案清單或文字(檔案優先)。遵守 Windows 剪貼簿歷史的慣例標記:
+/// 讀取剪貼簿的檔案清單、文字或圖片(檔案 → 文字 → 圖片優先,避免把 Excel 儲存格誤記成圖片)。
+/// 遵守 Windows 剪貼簿歷史的慣例標記:
 /// - ExcludeClipboardContentFromMonitorProcessing / Clipboard Viewer Ignore:不得記錄
 /// - CanIncludeInClipboardHistory 值為 0:不得記錄
 /// 密碼管理器(Bitwarden、1Password、KeePass 等)會設定這些標記。
@@ -267,20 +272,30 @@ pub fn read_clipboard() -> ClipRead {
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows_sys::Win32::UI::Shell::DragQueryFileW;
+    const CF_BITMAP: u32 = 2;
+    const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
     const CF_HDROP: u32 = 15;
+    const CF_DIBV5: u32 = 17;
 
-    unsafe {
+    let mut need_dib = false;
+    let result = unsafe {
         let exclude = RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr());
         let ignore = RegisterClipboardFormatW(wide("Clipboard Viewer Ignore").as_ptr());
         let history = RegisterClipboardFormatW(wide("CanIncludeInClipboardHistory").as_ptr());
+        let png_fmt = RegisterClipboardFormatW(wide("PNG").as_ptr());
         if (exclude != 0 && IsClipboardFormatAvailable(exclude) != 0)
             || (ignore != 0 && IsClipboardFormatAvailable(ignore) != 0)
         {
             return ClipRead::Skip;
         }
         let has_files = IsClipboardFormatAvailable(CF_HDROP) != 0;
-        if !has_files && IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
+        let has_text = IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
+        let has_png = png_fmt != 0 && IsClipboardFormatAvailable(png_fmt) != 0;
+        let has_dib = IsClipboardFormatAvailable(CF_DIBV5) != 0
+            || IsClipboardFormatAvailable(CF_DIB) != 0
+            || IsClipboardFormatAvailable(CF_BITMAP) != 0;
+        if !has_files && !has_text && !has_png && !has_dib {
             return ClipRead::Skip;
         }
         if OpenClipboard(std::ptr::null_mut()) == 0 {
@@ -316,7 +331,7 @@ pub fn read_clipboard() -> ClipRead {
                     result = ClipRead::Files(files);
                 }
             }
-        } else if allowed {
+        } else if allowed && has_text {
             let h = GetClipboardData(CF_UNICODETEXT);
             if !h.is_null() {
                 let size = GlobalSize(h as _);
@@ -335,10 +350,42 @@ pub fn read_clipboard() -> ClipRead {
                     }
                 }
             }
+        } else if allowed && has_png {
+            let h = GetClipboardData(png_fmt);
+            if !h.is_null() {
+                let size = GlobalSize(h as _);
+                if size > 0 && size <= crate::cliplogic::MAX_IMAGE_PNG_BYTES {
+                    let p = GlobalLock(h as _) as *const u8;
+                    if !p.is_null() {
+                        let bytes = std::slice::from_raw_parts(p, size).to_vec();
+                        GlobalUnlock(h as _);
+                        result = ClipRead::ImagePng(bytes);
+                    }
+                }
+            }
+        } else if allowed && has_dib {
+            // 關閉原生剪貼簿後改由 arboard 讀取 CF_DIBV5(處理 16/24/32-bit 與各種位元遮罩)
+            need_dib = true;
         }
         CloseClipboard();
         result
+    };
+
+    if need_dib {
+        return match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
+            Ok(img) => {
+                let (w, h) = (img.width as u32, img.height as u32);
+                if crate::cliplogic::valid_image_dims(w, h) {
+                    ClipRead::ImageRgba { width: w, height: h, rgba: img.bytes.into_owned() }
+                } else {
+                    ClipRead::Skip
+                }
+            }
+            Err(arboard::Error::ClipboardOccupied) => ClipRead::Busy,
+            Err(_) => ClipRead::Skip,
+        };
     }
+    result
 }
 
 #[cfg(not(windows))]
@@ -497,3 +544,46 @@ pub fn reveal_in_explorer(_path: &str) -> Result<(), String> { Err("目前平台
 pub fn shell_open(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
 #[cfg(not(windows))]
 pub fn move_to_recycle_bin(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
+
+/// 取得本機日期時間(釘選動態變數用)。Windows 使用 GetLocalTime 遵循系統時區與夏令時間。
+#[cfg(windows)]
+pub fn local_now() -> crate::cliplogic::LocalNow {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    unsafe {
+        let mut st: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut st);
+        crate::cliplogic::LocalNow {
+            year: st.wYear,
+            month: st.wMonth as u8,
+            day: st.wDay as u8,
+            weekday: (st.wDayOfWeek % 7) as u8,
+            hour: st.wHour as u8,
+            minute: st.wMinute as u8,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_now() -> crate::cliplogic::LocalNow {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = (rem / 3600) as u8;
+    let minute = ((rem % 3600) / 60) as u8;
+    // 1970-01-01 為星期四 (4)
+    let weekday = ((days + 4).rem_euclid(7)) as u8;
+    // Howard Hinnant civil_from_days
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
+    let year = (y + if month <= 2 { 1 } else { 0 }) as u16;
+    crate::cliplogic::LocalNow { year, month, day, weekday, hour, minute }
+}

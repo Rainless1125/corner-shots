@@ -13,8 +13,9 @@ export interface MockData {
   version?: string;
   shots?: { id: string; path: string; name: string; modifiedMs: number }[];
   clipboardEnabled?: boolean;
-  clips?: { id: number; text: string; copiedMs: number }[];
+  clips?: { id: number; kind?: "text" | "image"; text: string; width?: number; height?: number; copiedMs: number }[];
   pins?: { id: number; text: string; copiedMs: number }[];
+  pinVars?: { myName?: string; myPhone?: string; myEmail?: string; myAddress?: string; customText01?: string; customText02?: string; customText03?: string };
   files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
   notes?: { id: number; text: string; updatedMs: number }[];
@@ -25,27 +26,41 @@ export interface MockData {
   fail?: Record<string, string>;
 }
 
+const DEFAULT_PIN_VARS = {
+  myName: "", myPhone: "", myEmail: "", myAddress: "",
+  customText01: "", customText02: "", customText03: "",
+};
+
 const DEFAULT_SETTINGS = {
   library: { folder: "C:\\Users\\me\\Pictures\\Screenshots", maxItems: 60 },
   hotCorner: { enabled: true, corner: "bottom-right", edgePx: 5, dwellMs: 250 },
   clipboard: { enabled: true, maxItems: 50 },
   popup: { closeMode: "leave" },
-  hotkey: { enabled: false, keys: "Ctrl+Alt+Space" },
+  hotkey: {
+    enabled: false, keys: "Ctrl+Alt+Space",
+    ocrEnabled: false, ocrKeys: "Ctrl+Alt+KeyO",
+    colorEnabled: false, colorKeys: "Ctrl+Alt+KeyC",
+  },
+  pinVars: DEFAULT_PIN_VARS,
   autostart: false,
 };
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
-function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult">> & { tab: string; dialogResult: string | null; fail: Record<string, string> }) {
+function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "pinVars">> & { tab: string; dialogResult: string | null; fail: Record<string, string>; pinVars: typeof DEFAULT_PIN_VARS }) {
   const w = window as unknown as Record<string, unknown>;
-  const handlers: Record<string, number> = {};
+  const handlers: Record<string, Map<number, number>> = {};
   const calls: string[] = [];
   const st = data;
   let nextId = 1000;
+  let nextEventId = 1;
 
   const emit = (event: string, payload: unknown = null) => {
-    const id = handlers[event];
-    const cb = id !== undefined ? (w["_" + id] as ((e: unknown) => void) | undefined) : undefined;
-    if (cb) cb({ event, id: 0, payload });
+    const map = handlers[event];
+    if (!map) return;
+    for (const [eid, hid] of map.entries()) {
+      const cb = w["_" + hid] as ((e: unknown) => void) | undefined;
+      if (cb) cb({ event, id: eid, payload });
+    }
   };
   const changed = (event: string) => setTimeout(() => emit(event), 0);
   // 跟真正的後端一樣,每次都傳回新的資料(若傳回同一個陣列,React 會認為沒有變化而不重繪)
@@ -65,10 +80,17 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
     )}`,
     invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
       if (cmd === "plugin:event|listen") {
-        handlers[args.event as string] = args.handler as number;
+        const ev = args.event as string;
+        const eid = nextEventId++;
+        (handlers[ev] ??= new Map()).set(eid, args.handler as number);
+        return eid;
+      }
+      if (cmd === "plugin:event|unlisten") {
+        const ev = args.event as string;
+        const eid = args.eventId as number;
+        handlers[ev]?.delete(eid);
         return 0;
       }
-      if (cmd === "plugin:event|unlisten") return 0;
       calls.push(Object.keys(args).length ? `${cmd} ${JSON.stringify(args)}` : cmd);
       if (st.fail[cmd]) throw st.fail[cmd];
       switch (cmd) {
@@ -81,7 +103,7 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
         case "get_settings": return st.settings;
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
-        case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips });
+        case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips, pinVars: st.pinVars });
         case "list_files": return copy(st.files);
         case "list_shortcuts": return copy(st.shortcuts);
         case "list_notes":
@@ -138,6 +160,11 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
           changed("clipboard-changed");
           return;
         }
+        case "remove_clip":
+          st.clips = st.clips.filter((c) => c.id !== args.id);
+          st.pins = st.pins.filter((p) => p.id !== args.id);
+          changed("clipboard-changed");
+          return;
         case "clear_clips": st.clips = []; changed("clipboard-changed"); return;
         case "clear_files": st.files = []; changed("clipboard-changed"); return;
         case "reorder_pins": st.pins = reorder(st.pins, args.ids as number[]); changed("clipboard-changed"); return;
@@ -176,6 +203,7 @@ export class App {
       clipboardEnabled: data.clipboardEnabled ?? true,
       clips: data.clips ?? [],
       pins: data.pins ?? [],
+      pinVars: { ...DEFAULT_PIN_VARS, ...(data.pinVars ?? {}) },
       files: data.files ?? [],
       shortcuts: data.shortcuts ?? [],
       notes: data.notes ?? [],

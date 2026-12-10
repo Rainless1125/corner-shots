@@ -1,23 +1,27 @@
-//! 剪貼簿文字歷史:背景監看、只存在記憶體、點選後放回剪貼簿。
-//! 使用者主動釘選的項目例外:會存到 data/pins.json,重開程式後仍保留。
+//! 剪貼簿歷史(文字與圖片):背景監看、只存在記憶體、點選後放回剪貼簿。
+//! 使用者主動釘選的文字項目例外:會存到 data/pins.json,重開程式後仍保留。
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::fs;
+use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::cliplogic::{self, ClipEntry, PinError};
+use crate::cliplogic::{self, ClipEntry, ClipImageData, ClipView, HistoryEntry, HistoryKind, PinError, PinVarsSettings};
 use crate::filelogic::{self, FileEntry};
 use crate::paths;
 use crate::platform;
 
 pub const EVENT_CHANGED: &str = "clipboard-changed";
 const POLL: Duration = Duration::from_millis(400);
+const CLIP_THUMB_EDGE: u32 = 320;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,11 +38,14 @@ impl Default for ClipboardSettings {
 
 pub struct ClipHistory {
     settings: Mutex<ClipboardSettings>,
-    entries: Mutex<Vec<ClipEntry>>,
+    pin_vars: Mutex<PinVarsSettings>,
+    entries: Mutex<Vec<HistoryEntry>>,
     /// 釘選的項目:依釘選先後排列,存到 data/pins.json
     pins: Mutex<Vec<ClipEntry>>,
     /// 在檔案總管複製的檔案/資料夾(只存在記憶體)
     files: Mutex<Vec<FileEntry>>,
+    /// 點選含動態變數的釘選項目後,一次性略過背景監看回寫進一般歷史
+    suppressed_text: Mutex<Option<String>>,
     next_id: AtomicU64,
 }
 
@@ -70,23 +77,45 @@ fn pins_file() -> PathBuf {
 pub type SharedClips = Arc<ClipHistory>;
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ClipList {
     pub enabled: bool,
     pub pins: Vec<ClipEntry>,
-    pub items: Vec<ClipEntry>,
+    pub items: Vec<ClipView>,
+    pub pin_vars: PinVarsSettings,
 }
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+fn encode_png_rgba(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(rgba, w, h, ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(out)
+}
+
+fn make_clip_thumb(img: &DynamicImage) -> Option<Vec<u8>> {
+    let thumb = img.thumbnail(CLIP_THUMB_EDGE, CLIP_THUMB_EDGE).into_rgba8();
+    encode_png_rgba(thumb.as_raw(), thumb.width(), thumb.height())
+}
+
+enum CopyTarget {
+    Text { text: String, is_pin: bool },
+    Image { png: Arc<Vec<u8>> },
+}
+
 impl ClipHistory {
-    pub fn new(settings: ClipboardSettings) -> SharedClips {
+    pub fn new(settings: ClipboardSettings, pin_vars: PinVarsSettings) -> SharedClips {
         let me = Arc::new(Self {
             settings: Mutex::new(settings),
+            pin_vars: Mutex::new(pin_vars),
             entries: Mutex::new(Vec::new()),
             pins: Mutex::new(Vec::new()),
             files: Mutex::new(Vec::new()),
+            suppressed_text: Mutex::new(None),
             next_id: AtomicU64::new(1),
         });
         me.load_pins();
@@ -136,6 +165,14 @@ impl ClipHistory {
         self.settings.lock().unwrap().clone()
     }
 
+    pub fn pin_vars(&self) -> PinVarsSettings {
+        self.pin_vars.lock().unwrap().clone()
+    }
+
+    pub fn set_pin_vars(&self, vars: PinVarsSettings) {
+        *self.pin_vars.lock().unwrap() = vars;
+    }
+
     /// 套用新設定;關閉時一併清空一般歷史(釘選保留),上限變小時立即裁切。
     pub fn set_settings(&self, s: ClipboardSettings) {
         {
@@ -158,12 +195,86 @@ impl ClipHistory {
     }
 
     fn push(&self, text: String) -> bool {
+        if let Some(sup) = self.suppressed_text.lock().unwrap().take() {
+            if sup == text {
+                return false;
+            }
+        }
         let max = self.settings().max_items;
         let id = self.next_id();
         // 鎖定順序一律「歷史 → 釘選」,與 pin_clip / unpin_clip / find 一致,避免死結
         let mut entries = self.entries.lock().unwrap();
         let pins = self.pins.lock().unwrap();
         cliplogic::push(&mut entries, &pins, text, id, now_ms(), max)
+    }
+
+    /// 檢查相同雜湊圖片是否已在歷史中:若已是最新回傳 Some(false);若是舊圖直接復用並移到最前。
+    fn try_reuse_image(&self, hash: u64) -> Option<bool> {
+        let max = self.settings().max_items;
+        let mut entries = self.entries.lock().unwrap();
+        if matches!(entries.first().map(|e| &e.kind), Some(HistoryKind::Image(im)) if im.hash == hash) {
+            return Some(false);
+        }
+        let existing = entries.iter().find_map(|e| match &e.kind {
+            HistoryKind::Image(im) if im.hash == hash => Some(im.clone()),
+            _ => None,
+        })?;
+        let id = self.next_id();
+        Some(cliplogic::push_image(&mut entries, existing, id, now_ms(), max))
+    }
+
+    fn push_image_png(&self, png: Vec<u8>) -> bool {
+        if png.is_empty() || png.len() > cliplogic::MAX_IMAGE_PNG_BYTES {
+            return false;
+        }
+        let Ok(decoder) = PngDecoder::new(Cursor::new(&png)) else { return false };
+        let (w, h) = decoder.dimensions();
+        if !cliplogic::valid_image_dims(w, h) {
+            return false;
+        }
+        let Ok(dyn_img) = DynamicImage::from_decoder(decoder) else { return false };
+        let rgba = dyn_img.into_rgba8();
+        let hash = cliplogic::hash_rgba(w, h, rgba.as_raw());
+        if let Some(changed) = self.try_reuse_image(hash) {
+            return changed;
+        }
+        let Some(thumb) = make_clip_thumb(&DynamicImage::ImageRgba8(rgba)) else { return false };
+        let img = ClipImageData { width: w, height: h, hash, png: Arc::new(png), thumb: Arc::new(thumb) };
+        let max = self.settings().max_items;
+        let id = self.next_id();
+        let mut entries = self.entries.lock().unwrap();
+        cliplogic::push_image(&mut entries, img, id, now_ms(), max)
+    }
+
+    fn push_image_rgba(&self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
+        let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+        if !cliplogic::valid_image_dims(width, height) || rgba.len() != expected {
+            return false;
+        }
+        let hash = cliplogic::hash_rgba(width, height, &rgba);
+        if let Some(changed) = self.try_reuse_image(hash) {
+            return changed;
+        }
+        let Some(png) = encode_png_rgba(&rgba, width, height) else { return false };
+        if png.len() > cliplogic::MAX_IMAGE_PNG_BYTES {
+            return false;
+        }
+        let Some(buf) = RgbaImage::from_raw(width, height, rgba) else { return false };
+        let Some(thumb) = make_clip_thumb(&DynamicImage::ImageRgba8(buf)) else { return false };
+        let img = ClipImageData { width, height, hash, png: Arc::new(png), thumb: Arc::new(thumb) };
+        let max = self.settings().max_items;
+        let id = self.next_id();
+        let mut entries = self.entries.lock().unwrap();
+        cliplogic::push_image(&mut entries, img, id, now_ms(), max)
+    }
+
+    /// 供 thumb://clip-<id> 協定讀取記憶體中的縮圖或原圖 PNG
+    pub fn image_bytes(&self, id: u64, large: bool) -> Option<Arc<Vec<u8>>> {
+        let entries = self.entries.lock().unwrap();
+        entries.iter().find_map(|e| match &e.kind {
+            HistoryKind::Image(im) if e.id == id => Some(if large { im.png.clone() } else { im.thumb.clone() }),
+            _ => None,
+        })
     }
 
     fn push_files(&self, paths: Vec<String>) -> bool {
@@ -182,10 +293,20 @@ impl ClipHistory {
             .collect()
     }
 
-    /// 在一般歷史與釘選中找文字
-    fn find(&self, id: u64) -> Option<String> {
-        let in_list = |l: &Vec<ClipEntry>| l.iter().find(|e| e.id == id).map(|e| e.text.clone());
-        in_list(&self.entries.lock().unwrap()).or_else(|| in_list(&self.pins.lock().unwrap()))
+    /// 在一般歷史與釘選中尋找要放回剪貼簿的內容
+    fn find(&self, id: u64) -> Option<CopyTarget> {
+        if let Some(target) = self.entries.lock().unwrap().iter().find(|e| e.id == id).map(|e| match &e.kind {
+            HistoryKind::Text(t) => CopyTarget::Text { text: t.clone(), is_pin: false },
+            HistoryKind::Image(im) => CopyTarget::Image { png: im.png.clone() },
+        }) {
+            return Some(target);
+        }
+        self.pins
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| CopyTarget::Text { text: e.text.clone(), is_pin: true })
     }
 }
 
@@ -221,6 +342,18 @@ pub fn spawn_watcher(app: AppHandle, clips: SharedClips) {
                             let _ = app.emit(EVENT_CHANGED, ());
                         }
                     }
+                    platform::ClipRead::ImagePng(png) => {
+                        last_seq = seq;
+                        if clips.push_image_png(png) {
+                            let _ = app.emit(EVENT_CHANGED, ());
+                        }
+                    }
+                    platform::ClipRead::ImageRgba { width, height, rgba } => {
+                        last_seq = seq;
+                        if clips.push_image_rgba(width, height, rgba) {
+                            let _ = app.emit(EVENT_CHANGED, ());
+                        }
+                    }
                 }
             }
         })
@@ -230,16 +363,52 @@ pub fn spawn_watcher(app: AppHandle, clips: SharedClips) {
 #[tauri::command]
 pub fn list_clipboard(clips: State<'_, SharedClips>) -> ClipList {
     // 分開取得、各自立即釋放,不同時持有兩個鎖
-    let items = clips.entries.lock().unwrap().clone();
+    let items = clips.entries.lock().unwrap().iter().map(HistoryEntry::to_view).collect();
     let pins = clips.pins.lock().unwrap().clone();
-    ClipList { enabled: clips.settings().enabled, pins, items }
+    ClipList { enabled: clips.settings().enabled, pins, items, pin_vars: clips.pin_vars() }
 }
 
-/// 把歷史中的一筆放回剪貼簿。收起視窗由前端在顯示回饋後處理,與點選截圖的行為一致。
+/// 把歷史或釘選中的一筆放回剪貼簿(文字或圖片)。釘選項目若含動態或自訂變數,會於複製當下展開。
 #[tauri::command]
-pub fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
-    let text = clips.find(id).ok_or("找不到這筆內容")?;
-    crate::actions::with_clipboard(|c| c.set_text(text.clone()))
+pub async fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
+    match clips.find(id).ok_or("找不到這筆內容")? {
+        CopyTarget::Text { text: raw, is_pin } => {
+            let text = if is_pin {
+                let vars = clips.pin_vars();
+                cliplogic::expand_pin_vars(&raw, platform::local_now(), &vars)
+            } else {
+                raw.clone()
+            };
+            if is_pin && text.trim().is_empty() {
+                return Err("變數展開後為空白,請先到設定填寫自訂變數".into());
+            }
+            let expanded_changed = is_pin && text != raw;
+            if expanded_changed {
+                *clips.suppressed_text.lock().unwrap() = Some(text.clone());
+            }
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                crate::actions::with_clipboard(|c| c.set_text(text.clone()))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            if res.is_err() && expanded_changed {
+                *clips.suppressed_text.lock().unwrap() = None;
+            }
+            res
+        }
+        CopyTarget::Image { png } => tauri::async_runtime::spawn_blocking(move || {
+            let rgba = image::load_from_memory_with_format(&png, ImageFormat::Png)
+                .map_err(|e| format!("無法讀取圖片:{e}"))?
+                .into_rgba8();
+            let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+            let bytes = rgba.into_raw();
+            crate::actions::with_clipboard(|c| {
+                c.set_image(arboard::ImageData { width: w, height: h, bytes: std::borrow::Cow::Borrowed(&bytes) })
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?,
+    }
 }
 
 /// 刪除一筆(一般歷史或釘選皆可;刪除釘選會同步更新 pins.json)。

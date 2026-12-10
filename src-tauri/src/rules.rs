@@ -29,6 +29,15 @@ pub fn validate_clip_max(max_items: usize) -> Result<(), String> {
     Ok(())
 }
 
+pub const MAX_PIN_VAR_BYTES: usize = 4096;
+
+pub fn validate_pin_vars(vars: &crate::cliplogic::PinVarsSettings) -> Result<(), String> {
+    if vars.all_values().iter().any(|v| v.len() > MAX_PIN_VAR_BYTES) {
+        return Err("自訂變數單一欄位內容過長(上限 4096 位元組)".into());
+    }
+    Ok(())
+}
+
 /// 快捷鍵格式:「修飾鍵+…+按鍵」,例如 `Ctrl+Alt+Space`。
 /// 必須包含 Ctrl、Alt 或 Win(Super) 其中之一,避免搶走一般打字(例如單獨的 A 或 Shift+A);
 /// 只能有一個主要按鍵,且必須放在最後。
@@ -121,5 +130,15 @@ mod tests {
     #[test]
     fn run_value_is_quoted() {
         assert_eq!(run_value("C:\\Program Files\\cs.exe"), "\"C:\\Program Files\\cs.exe\"");
+    }
+
+    #[test]
+    fn pin_vars_bounds() {
+        let mut vars = crate::cliplogic::PinVarsSettings::default();
+        assert!(validate_pin_vars(&vars).is_ok());
+        vars.custom_text_01 = "a".repeat(MAX_PIN_VAR_BYTES);
+        assert!(validate_pin_vars(&vars).is_ok());
+        vars.custom_text_01 = "a".repeat(MAX_PIN_VAR_BYTES + 1);
+        assert!(validate_pin_vars(&vars).is_err());
     }
 }

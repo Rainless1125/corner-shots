@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { groupByDay } from "./lib/group";
+import { expandPinVars, hasPinVars } from "./lib/pinVars";
 import { NEXT_THEME, THEME_LABEL, loadTheme, resolveDark, saveTheme, type Theme } from "./lib/theme";
-import { ClipsView, type ClipEntry, type ClipList } from "./Clips";
+import { ClipsView, clipPreviewSrc, isImageClip, matchesClipQuery, type ClipEntry, type ClipList } from "./Clips";
 import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
 import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
 import { NotesView, type NoteItem } from "./Notes";
-import { ToolsView } from "./Tools";
+import { ToolsView, loadTool, saveTool, MAX_COLORS, MAX_OCRS, type OcrItem, type PickedColor, type Tool } from "./Tools";
 
 type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes" | "tools";
 const TABS: { id: Tab; label: string }[] = [
@@ -27,7 +28,7 @@ const loadTab = (): Tab => {
     return t === "clips" || t === "pins" || t === "files" || t === "shortcuts" || t === "notes" || t === "tools" ? t : "shots";
   } catch { return "shots"; }
 };
-const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條", tools: "" };
+const SEARCH_HINT: Record<Tab, string> = { shots: "搜尋檔名", clips: "搜尋文字或圖片", pins: "搜尋釘選", files: "搜尋檔名或資料夾", shortcuts: "搜尋捷徑", notes: "搜尋便條", tools: "" };
 
 /** 主題按鈕的圖示:跟隨系統(半圓)、深色(月亮)、淺色(太陽) */
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -40,7 +41,7 @@ function ThemeIcon({ theme }: { theme: Theme }) {
     </svg>
   );
 }
-type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry } | null;
+type Preview = { kind: "shot"; item: ShotItem } | { kind: "clip"; entry: ClipEntry; pinned: boolean } | null;
 
 interface ShotItem { id: string; path: string; name: string; modifiedMs: number }
 interface ListResult { folder: string; exists: boolean; items: ShotItem[] }
@@ -151,6 +152,11 @@ export default function App() {
   glassRef.current = glass;
   const [preview, setPreview] = useState<Preview>(null);
   const [tab, setTab] = useState<Tab>(loadTab);
+  const [tool, setTool] = useState<Tool>(loadTool);
+  const [colors, setColors] = useState<PickedColor[]>([]);
+  const [ocrs, setOcrs] = useState<OcrItem[]>([]);
+  const [toolBusy, setToolBusy] = useState(false);
+  const toolNextId = useRef(1);
   const [editingNote, setEditingNote] = useState(false);
   const [closeMode, setCloseMode] = useState<CloseMode>("leave");
   const [shotMenu, setShotMenu] = useState<{ item: ShotItem; x: number; y: number } | null>(null);
@@ -160,11 +166,11 @@ export default function App() {
   const autoHideTimer = useRef<number>();
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
   const toastTimer = useRef<number>();
-  const showToast = (msg: string, kind: "info" | "error" = "error") => {
+  const showToast = useCallback((msg: string, kind: "info" | "error" = "error") => {
     setToast({ msg, kind });
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2200);
-  };
+  }, []);
 
   // 複製後的延遲自動收起:統一管理計時器,視窗重新彈出/收起/切分頁時取消,避免舊計時器誤關新視窗
   const cancelAutoHide = useCallback(() => clearTimeout(autoHideTimer.current), []);
@@ -197,7 +203,7 @@ export default function App() {
     invoke<FileItem[]>("list_files").then(setFiles).catch(() => setFiles(null));
   }, []);
 
-  const switchTab = (t: Tab) => {
+  const switchTab = useCallback((t: Tab) => {
     setTab(t);
     setEditingNote(false);
     setPreview(null);
@@ -205,7 +211,22 @@ export default function App() {
     setConfirmClear(false);
     cancelAutoHide();
     try { localStorage.setItem(TAB_KEY, t); } catch { /* 無法儲存時只影響下次預設分頁 */ }
-  };
+  }, [cancelAutoHide]);
+
+  const selectTool = useCallback((t: Tool) => {
+    setTool(t);
+    saveTool(t);
+  }, []);
+
+  const pickScreenColor = useCallback(() => {
+    setToolBusy(true);
+    invoke("pick_screen_color").catch((e) => { setToolBusy(false); showToast(String(e)); });
+  }, [showToast]);
+
+  const pickScreenOcr = useCallback(() => {
+    setToolBusy(true);
+    invoke("pick_screen_ocr").catch((e) => { setToolBusy(false); showToast(String(e)); });
+  }, [showToast]);
 
   // 清除全部:按一次進入確認狀態,3 秒內再按一次才清除(不搶焦點的視窗無法使用系統確認對話框)
   const clearClips = () => {
@@ -253,6 +274,7 @@ export default function App() {
       listen<{ closeMode?: CloseMode }>("popup-shown", (e) => {
         clearTimeout(hideTimer);
         cancelAutoHide();
+        setToolBusy(false);
         setCloseMode(e.payload?.closeMode === "button" ? "button" : "leave");
         // 啟動時視窗尚未顯示過,套用毛玻璃可能失敗;彈出時若仍不可用就重試
         if (!glassRef.current) {
@@ -278,9 +300,35 @@ export default function App() {
       listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
       listen("shortcuts-changed", () => setShown((s) => { if (s) reloadShortcuts(); return s; })),
       listen("notes-changed", () => setShown((s) => { if (s) reloadNotes(); return s; })),
+      // 取色/取字可由全域快捷鍵在任何分頁觸發,因此統一在主元件監聽並切到對應工具檢視結果
+      listen<{ hex: string; r: number; g: number; b: number }>("color-picked", (e) => {
+        const c = { ...e.payload, id: toolNextId.current++ };
+        setColors((cs) => [c, ...cs.filter((x) => x.hex !== c.hex)].slice(0, MAX_COLORS));
+        selectTool("color");
+        switchTab("tools");
+        showToast(`已複製 ${c.hex}`, "info");
+      }),
+      listen<string>("color-pick-failed", (e) => {
+        selectTool("color");
+        switchTab("tools");
+        showToast(String(e.payload));
+      }),
+      listen<{ text: string }>("ocr-picked", (e) => {
+        const text = e.payload.text;
+        const item = { id: toolNextId.current++, text };
+        setOcrs((xs) => [item, ...xs.filter((x) => x.text !== text)].slice(0, MAX_OCRS));
+        selectTool("ocr");
+        switchTab("tools");
+        showToast(`已複製辨識文字(${[...text].length} 字)`, "info");
+      }),
+      listen<string>("ocr-failed", (e) => {
+        selectTool("ocr");
+        switchTab("tools");
+        showToast(String(e.payload));
+      }),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, reloadClips, reloadShortcuts, reloadNotes, cancelAutoHide]);
+  }, [reload, reloadClips, reloadShortcuts, reloadNotes, cancelAutoHide, selectTool, switchTab, showToast]);
 
   // 從檔案總管把資料夾/檔案拖進「捷徑」分頁即新增(其他分頁不處理)
   const tabRef = useRef(tab);
@@ -315,7 +363,7 @@ export default function App() {
   // 所有分頁在搜尋時統一顯示符合的筆數
   const countText = useMemo(() => {
     if (tab === "shots") return data?.exists ? `${total} 張` : "";
-    if (tab === "clips") return clips?.enabled ? `${clips.items.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
+    if (tab === "clips") return clips?.enabled ? `${clips.items.filter((c) => matchesClipQuery(c, q)).length} 筆` : "";
     if (tab === "pins") return clips ? `${clips.pins.filter((c) => !q || c.text.toLowerCase().includes(q)).length} 筆` : "";
     if (tab === "files") return clips?.enabled && files ? `${files.filter((f) => !q || f.name.toLowerCase().includes(q) || f.dir.toLowerCase().includes(q)).length} 個` : "";
     if (tab === "shortcuts") return shortcuts ? `${shortcuts.filter((s) => !q || s.name.toLowerCase().includes(q) || s.target.toLowerCase().includes(q)).length} 個` : "";
@@ -403,7 +451,19 @@ export default function App() {
               </section>
             ))
           : tab === "tools" ? (
-            <ToolsView onToast={showToast} onInputFocus={searchFocus} />
+            <ToolsView
+              tool={tool}
+              onSelectTool={selectTool}
+              colors={colors}
+              onClearColors={() => setColors([])}
+              ocrs={ocrs}
+              onClearOcrs={() => setOcrs([])}
+              busy={toolBusy}
+              onPickColor={pickScreenColor}
+              onPickOcr={pickScreenOcr}
+              onToast={showToast}
+              onInputFocus={searchFocus}
+            />
           ) : tab === "notes" ? (
             <NotesView data={notes} query={query} onToast={showToast} onInputFocus={searchFocus} onEditingChange={setEditingNote} />
           ) : tab === "shortcuts" ? (
@@ -418,7 +478,7 @@ export default function App() {
               autoClose={closeMode === "leave"}
               onAutoHide={scheduleAutoHide}
               onToast={showToast}
-              onHover={(c) => setPreview(c ? { kind: "clip", entry: c } : null)}
+              onHover={(c) => setPreview(c ? { kind: "clip", entry: c, pinned: tab === "pins" } : null)}
               onInputFocus={searchFocus}
             />
           )}
@@ -451,12 +511,25 @@ export default function App() {
             <div className="preview-name">{preview.item.name}</div>
           </>
         )}
-        {preview?.kind === "clip" && (
+        {preview?.kind === "clip" && (isImageClip(preview.entry) ? (
           <>
-            <pre className="preview-text">{preview.entry.text.slice(0, 4000)}</pre>
-            <div className="preview-name">{preview.entry.text.length.toLocaleString()} 字</div>
+            <img src={clipPreviewSrc(preview.entry.id)} alt="" draggable={false} />
+            <div className="preview-name">
+              {preview.entry.width && preview.entry.height ? `剪貼簿圖片 · ${preview.entry.width} × ${preview.entry.height}` : "剪貼簿圖片"}
+            </div>
           </>
-        )}
+        ) : (() => {
+          const isDynamic = preview.pinned && hasPinVars(preview.entry.text);
+          const shownText = isDynamic ? expandPinVars(preview.entry.text, clips?.pinVars) : preview.entry.text;
+          return (
+            <>
+              <pre className="preview-text">{shownText.slice(0, 4000)}</pre>
+              <div className="preview-name">
+                {isDynamic ? `動態變數預覽 · ${shownText.length.toLocaleString()} 字` : `${preview.entry.text.length.toLocaleString()} 字`}
+              </div>
+            </>
+          );
+        })())}
       </div>
     </main>
   );
