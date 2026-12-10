@@ -15,6 +15,7 @@ export interface MockData {
   clipboardEnabled?: boolean;
   clips?: { id: number; kind?: "text" | "image"; text: string; width?: number; height?: number; copiedMs: number }[];
   pins?: { id: number; text: string; copiedMs: number }[];
+  pinVars?: { myName?: string; myPhone?: string; myEmail?: string; myAddress?: string; customText01?: string; customText02?: string; customText03?: string };
   files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
   notes?: { id: number; text: string; updatedMs: number }[];
@@ -24,6 +25,11 @@ export interface MockData {
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
+
+const DEFAULT_PIN_VARS = {
+  myName: "", myPhone: "", myEmail: "", myAddress: "",
+  customText01: "", customText02: "", customText03: "",
+};
 
 const DEFAULT_SETTINGS = {
   library: { folder: "C:\\Users\\me\\Pictures\\Screenshots", maxItems: 60 },
@@ -35,11 +41,12 @@ const DEFAULT_SETTINGS = {
     ocrEnabled: false, ocrKeys: "Ctrl+Alt+KeyO",
     colorEnabled: false, colorKeys: "Ctrl+Alt+KeyC",
   },
+  pinVars: DEFAULT_PIN_VARS,
   autostart: false,
 };
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
-function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult">> & { tab: string; dialogResult: string | null; fail: Record<string, string> }) {
+function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "pinVars">> & { tab: string; dialogResult: string | null; fail: Record<string, string>; pinVars: typeof DEFAULT_PIN_VARS }) {
   const w = window as unknown as Record<string, unknown>;
   const handlers: Record<string, Map<number, number>> = {};
   const calls: string[] = [];
@@ -96,7 +103,7 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
         case "get_settings": return st.settings;
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
-        case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips });
+        case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips, pinVars: st.pinVars });
         case "list_files": return copy(st.files);
         case "list_shortcuts": return copy(st.shortcuts);
         case "list_notes":
@@ -196,6 +203,7 @@ export class App {
       clipboardEnabled: data.clipboardEnabled ?? true,
       clips: data.clips ?? [],
       pins: data.pins ?? [],
+      pinVars: { ...DEFAULT_PIN_VARS, ...(data.pinVars ?? {}) },
       files: data.files ?? [],
       shortcuts: data.shortcuts ?? [],
       notes: data.notes ?? [],

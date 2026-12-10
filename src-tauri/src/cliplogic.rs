@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 超過這個大小的文字不記錄,避免一次複製大量文字塞爆記憶體
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
@@ -275,6 +275,33 @@ pub fn update_pin(history: &mut Vec<HistoryEntry>, pins: &mut Vec<ClipEntry>, id
     Ok(())
 }
 
+/// 使用者在設定中自訂的釘選個人／常用變數(存於 data/settings.json)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PinVarsSettings {
+    pub my_name: String,
+    pub my_phone: String,
+    pub my_email: String,
+    pub my_address: String,
+    pub custom_text_01: String,
+    pub custom_text_02: String,
+    pub custom_text_03: String,
+}
+
+impl PinVarsSettings {
+    pub fn all_values(&self) -> [&str; 7] {
+        [
+            &self.my_name,
+            &self.my_phone,
+            &self.my_email,
+            &self.my_address,
+            &self.custom_text_01,
+            &self.custom_text_02,
+            &self.custom_text_03,
+        ]
+    }
+}
+
 /// 本機日期時間(供釘選動態變數展開使用,由平台層取得)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalNow {
@@ -289,22 +316,30 @@ pub struct LocalNow {
 
 const WEEKDAYS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
 
-/// 檢查文字中是否包含支援的釘選動態變數
+const PIN_VAR_TOKENS: [&str; 12] = [
+    "{{date}}",
+    "{{time}}",
+    "{{datetime}}",
+    "{{date8}}",
+    "{{weekday}}",
+    "{{MyName}}",
+    "{{MyPhone}}",
+    "{{MyEmail}}",
+    "{{MyAddress}}",
+    "{{CustomText_01}}",
+    "{{CustomText_02}}",
+    "{{CustomText_03}}",
+];
+
+/// 檢查文字中是否包含支援的釘選動態／自訂變數
 pub fn has_pin_vars(text: &str) -> bool {
-    text.contains("{{date}}")
-        || text.contains("{{time}}")
-        || text.contains("{{datetime}}")
-        || text.contains("{{date8}}")
-        || text.contains("{{weekday}}")
+    PIN_VAR_TOKENS.iter().any(|t| text.contains(t))
 }
 
-/// 展開釘選內容中的動態變數(未定義的 `{{...}}` 原樣保留):
-/// - `{{date}}` -> `YYYY-MM-DD`
-/// - `{{time}}` -> `HH:MM`
-/// - `{{datetime}}` -> `YYYY-MM-DD HH:MM`
-/// - `{{date8}}` -> `YYYYMMDD`
-/// - `{{weekday}}` -> `週日`..`週六`
-pub fn expand_pin_vars(text: &str, now: LocalNow) -> String {
+/// 單次掃描展開釘選內容中的動態與自訂變數(未定義的 `{{...}}` 原樣保留,且變數值內含 `{{...}}` 不會二次展開):
+/// - 日期時間:`{{date}}`、`{{time}}`、`{{datetime}}`、`{{date8}}`、`{{weekday}}`
+/// - 設定自訂:`{{MyName}}`、`{{MyPhone}}`、`{{MyEmail}}`、`{{MyAddress}}`、`{{CustomText_01}}`、`{{CustomText_02}}`、`{{CustomText_03}}`
+pub fn expand_pin_vars(text: &str, now: LocalNow, vars: &PinVarsSettings) -> String {
     if !has_pin_vars(text) {
         return text.to_string();
     }
@@ -313,11 +348,41 @@ pub fn expand_pin_vars(text: &str, now: LocalNow) -> String {
     let datetime = format!("{date} {time}");
     let date8 = format!("{:04}{:02}{:02}", now.year, now.month, now.day);
     let weekday = WEEKDAYS.get((now.weekday % 7) as usize).copied().unwrap_or("");
-    text.replace("{{datetime}}", &datetime)
-        .replace("{{date8}}", &date8)
-        .replace("{{date}}", &date)
-        .replace("{{time}}", &time)
-        .replace("{{weekday}}", weekday)
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            let token = &after[..end];
+            let replaced: Option<&str> = match token {
+                "date" => Some(&date),
+                "time" => Some(&time),
+                "datetime" => Some(&datetime),
+                "date8" => Some(&date8),
+                "weekday" => Some(weekday),
+                "MyName" => Some(&vars.my_name),
+                "MyPhone" => Some(&vars.my_phone),
+                "MyEmail" => Some(&vars.my_email),
+                "MyAddress" => Some(&vars.my_address),
+                "CustomText_01" => Some(&vars.custom_text_01),
+                "CustomText_02" => Some(&vars.custom_text_02),
+                "CustomText_03" => Some(&vars.custom_text_03),
+                _ => None,
+            };
+            if let Some(val) = replaced {
+                out.push_str(val);
+                rest = &after[end + 2..];
+                continue;
+            }
+        }
+        // 不是合法變數:原樣保留 "{{" 並往後找(避免 "{{foo {{date}}" 吃掉後面的 {{date}})
+        out.push_str("{{");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -471,13 +536,33 @@ mod tests {
     #[test]
     fn expand_pin_vars_replaces_supported_tokens_only() {
         let now = LocalNow { year: 2026, month: 4, day: 7, weekday: 2, hour: 9, minute: 5 };
+        let vars = PinVarsSettings {
+            my_name: "王小明".into(),
+            my_phone: "0912-345-678".into(),
+            my_email: "ming@example.com".into(),
+            my_address: "台北市信義區 1 號".into(),
+            custom_text_01: "統編 12345678".into(),
+            custom_text_02: "{{MyPhone}}".into(), // 不應二次展開
+            custom_text_03: "".into(),
+        };
         assert!(has_pin_vars("日報 {{date}}"));
+        assert!(has_pin_vars("聯絡人 {{MyName}}"));
+        assert!(has_pin_vars("{{CustomText_03}}"));
         assert!(!has_pin_vars("純文字 {{unknown}}"));
         assert_eq!(
-            expand_pin_vars("{{date}} ({{weekday}}) {{time}} / {{datetime}} / {{date8}}_log {{unknown}}", now),
+            expand_pin_vars("{{date}} ({{weekday}}) {{time}} / {{datetime}} / {{date8}}_log {{unknown}}", now, &vars),
             "2026-04-07 (週二) 09:05 / 2026-04-07 09:05 / 20260407_log {{unknown}}"
         );
-        assert_eq!(expand_pin_vars("{{date}}~{{date}}", now), "2026-04-07~2026-04-07");
+        assert_eq!(
+            expand_pin_vars(
+                "{{MyName}} / {{MyPhone}} / {{MyEmail}} / {{MyAddress}} / {{CustomText_01}} / {{CustomText_02}} / [{{CustomText_03}}]",
+                now,
+                &vars
+            ),
+            "王小明 / 0912-345-678 / ming@example.com / 台北市信義區 1 號 / 統編 12345678 / {{MyPhone}} / []"
+        );
+        // 前面有未閉合/不認識的 {{ 時,不應吃掉後面合法變數
+        assert_eq!(expand_pin_vars("{{broken {{MyName}}~{{date}}", now, &vars), "{{broken 王小明~2026-04-07");
     }
 
     #[test]

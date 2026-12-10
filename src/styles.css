@@ -124,6 +124,12 @@ section h2 {
 .card { margin-bottom: 12px; padding: 14px 16px; border-radius: 8px; background: var(--chip); }
 .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
 .card-sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.card-desc { margin: 0 0 12px; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+.card-desc code, .var-label code { font: 11px/1.2 "Cascadia Mono", Consolas, monospace; padding: 1px 4px; border-radius: 4px; background: var(--thumb-bg); color: var(--accent); }
+.var-grid { display: flex; flex-direction: column; gap: 10px; }
+.var-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.var-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.var-area { resize: vertical; min-height: 48px; max-height: 140px; line-height: 1.45; }
 .settings button {
   font: inherit; font-size: 13px; color: var(--text); background: var(--chip-hover);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px; cursor: pointer;
@@ -233,6 +239,9 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
   transition: background 120ms, color 120ms, border-color 120ms;
 }
 .pin-var-chip:hover { background: var(--chip-hover); color: var(--accent); border-color: var(--accent); }
+.pin-var-chip.is-set { color: var(--text); border-color: rgba(76, 194, 255, 0.35); }
+:root[data-theme="light"] .pin-var-chip.is-set { border-color: rgba(0, 95, 184, 0.35); }
+.pin-preview-box { display: flex; flex-direction: column; gap: 4px; }
 .pin-preview {
   display: flex; align-items: baseline; gap: 6px; padding: 5px 8px; border-radius: 5px;
   background: var(--thumb-bg); font-size: 12px; color: var(--text-dim); line-height: 1.45;
@@ -240,6 +249,15 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 }
 .pin-preview b { flex: none; font-size: 11px; color: var(--accent); font-weight: 600; }
 .pin-preview span { min-width: 0; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.pin-preview-warn {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11.5px; color: var(--text-dim); padding: 0 2px;
+}
+.pin-open-settings {
+  flex: none; font: inherit; font-size: 11.5px; color: var(--accent); background: transparent;
+  border: 0; padding: 0; cursor: pointer;
+}
+.pin-open-settings:hover { text-decoration: underline; }
 .clip-badge {
   padding: 0 5px; border-radius: 4px; background: var(--thumb-bg); border: 1px solid var(--border);
   color: var(--accent); font-size: 10.5px; line-height: 1.5;

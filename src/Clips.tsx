@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
-import { expandPinVars, hasPinVars, PIN_VARS } from "./lib/pinVars";
+import { CUSTOM_PIN_VARS, expandPinVars, hasPinVars, TIME_PIN_VARS, unsetCustomVars, type PinVarsValues } from "./lib/pinVars";
 import { useDragSort } from "./lib/useDragSort";
 
 export interface ClipEntry {
@@ -12,7 +12,7 @@ export interface ClipEntry {
   height?: number;
   copiedMs: number;
 }
-export interface ClipList { enabled: boolean; pins: ClipEntry[]; items: ClipEntry[] }
+export interface ClipList { enabled: boolean; pins: ClipEntry[]; items: ClipEntry[]; pinVars?: PinVarsValues }
 
 export const isImageClip = (c: ClipEntry) => c.kind === "image";
 export const clipThumbSrc = (id: number) => convertFileSrc(`clip-${id}`, "thumb");
@@ -102,8 +102,9 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
       setFeedback("copied");
       // 「按 × 關閉」模式不自動收起,方便連續複製
       if (autoClose) onAutoHide(700);
-    } catch {
+    } catch (err) {
       setFeedback("error");
+      if (err) onToast(String(err));
     }
     clearTimeout(feedbackTimer.current);
     feedbackTimer.current = window.setTimeout(() => setFeedback("idle"), 1200);
@@ -139,7 +140,7 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
       className={`clip ${pinned ? "is-pinned" : ""} ${image ? "is-image" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title={image ? "點擊複製圖片" : dynamic ? "點擊複製(自動帶入目前日期／時間)" : "點擊複製"}
+      title={image ? "點擊複製圖片" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
       onClick={copy}
       onMouseEnter={() => { if (image || isLong(entry.text) || dynamic) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
       onMouseLeave={cancelHover}
@@ -282,7 +283,9 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   const noMatch = <p className="hint">沒有符合「{query}」的內容</p>;
 
   if (mode === "pins") {
+    const vars = data.pinVars;
     const draftDynamic = hasPinVars(draft);
+    const missingVars = draftDynamic ? unsetCustomVars(draft, vars) : [];
     return (
       <div className="pins">
         {form ? (
@@ -291,7 +294,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
               ref={inputRef}
               className="sc-input pin-input"
               rows={3}
-              placeholder="輸入常用文字(例如地址、統編,或搭配 {{date}} 動態變數…)"
+              placeholder="輸入常用文字(支援 {{date}} 時間與 {{MyName}} 等自訂變數…)"
               value={draft}
               spellCheck={false}
               onChange={(e) => { setDraft(e.target.value); setError(null); }}
@@ -302,13 +305,13 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
                 if (e.key === "Escape") { e.stopPropagation(); closeForm(); }
               }}
             />
-            <div className="pin-vars" aria-label="插入動態變數">
-              {PIN_VARS.map((v) => (
+            <div className="pin-vars" aria-label="插入時間變數">
+              {TIME_PIN_VARS.map((v) => (
                 <button
                   key={v.token}
                   type="button"
                   className="pin-var-chip"
-                  title={`插入 ${v.desc}：${expandPinVars(v.token)}`}
+                  title={`插入 ${v.desc}：${expandPinVars(v.token, vars)}`}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertVar(v.token)}
                 >
@@ -316,10 +319,42 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
                 </button>
               ))}
             </div>
+            <div className="pin-vars" aria-label="插入自訂變數">
+              {CUSTOM_PIN_VARS.map((v) => {
+                const val = vars?.[v.field]?.trim() ?? "";
+                return (
+                  <button
+                    key={v.token}
+                    type="button"
+                    className={`pin-var-chip ${val ? "is-set" : ""}`}
+                    title={val ? `插入 ${v.label}：${val.slice(0, 60)}` : `插入 ${v.label}(尚未在設定填寫)`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertVar(v.token)}
+                  >
+                    {v.token}
+                  </button>
+                );
+              })}
+            </div>
             {draftDynamic && (
-              <div className="pin-preview" title="點擊複製時會依當下本機時間自動替換">
-                <b>預覽</b>
-                <span>{expandPinVars(draft).slice(0, 160)}</span>
+              <div className="pin-preview-box">
+                <div className="pin-preview" title="點擊複製時會依當下時間與設定值自動替換">
+                  <b>預覽</b>
+                  <span>{expandPinVars(draft, vars).slice(0, 160) || "(空白)"}</span>
+                </div>
+                {missingVars.length > 0 && (
+                  <div className="pin-preview-warn">
+                    <span>{missingVars.join("、")} 尚未填寫</span>
+                    <button
+                      type="button"
+                      className="pin-open-settings"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => invoke("open_settings").catch((e) => onToast(String(e)))}
+                    >
+                      前往設定
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             {error && <p className="sc-error">{error}</p>}
@@ -338,7 +373,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
         {data.pins.length === 0 && !form && (
           <p className="hint">
             還沒有釘選的文字。<br />
-            按「新增釘選」手動建立(支援 <code>{"{{date}}"}</code>、<code>{"{{time}}"}</code> 等動態變數),或在「剪貼」分頁按 ☆ 釘選到這裡。<br />
+            按「新增釘選」手動建立(支援 <code>{"{{date}}"}</code> 時間與 <code>{"{{MyName}}"}</code> 等設定自訂變數),或在「剪貼」分頁按 ☆ 釘選到這裡。<br />
             釘選的內容會保存下來,重開程式後仍在。
           </p>
         )}

@@ -14,7 +14,7 @@ use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFo
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::cliplogic::{self, ClipEntry, ClipImageData, ClipView, HistoryEntry, HistoryKind, PinError};
+use crate::cliplogic::{self, ClipEntry, ClipImageData, ClipView, HistoryEntry, HistoryKind, PinError, PinVarsSettings};
 use crate::filelogic::{self, FileEntry};
 use crate::paths;
 use crate::platform;
@@ -38,6 +38,7 @@ impl Default for ClipboardSettings {
 
 pub struct ClipHistory {
     settings: Mutex<ClipboardSettings>,
+    pin_vars: Mutex<PinVarsSettings>,
     entries: Mutex<Vec<HistoryEntry>>,
     /// 釘選的項目:依釘選先後排列,存到 data/pins.json
     pins: Mutex<Vec<ClipEntry>>,
@@ -76,10 +77,12 @@ fn pins_file() -> PathBuf {
 pub type SharedClips = Arc<ClipHistory>;
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ClipList {
     pub enabled: bool,
     pub pins: Vec<ClipEntry>,
     pub items: Vec<ClipView>,
+    pub pin_vars: PinVarsSettings,
 }
 
 fn now_ms() -> u64 {
@@ -105,9 +108,10 @@ enum CopyTarget {
 }
 
 impl ClipHistory {
-    pub fn new(settings: ClipboardSettings) -> SharedClips {
+    pub fn new(settings: ClipboardSettings, pin_vars: PinVarsSettings) -> SharedClips {
         let me = Arc::new(Self {
             settings: Mutex::new(settings),
+            pin_vars: Mutex::new(pin_vars),
             entries: Mutex::new(Vec::new()),
             pins: Mutex::new(Vec::new()),
             files: Mutex::new(Vec::new()),
@@ -159,6 +163,14 @@ impl ClipHistory {
 
     pub fn settings(&self) -> ClipboardSettings {
         self.settings.lock().unwrap().clone()
+    }
+
+    pub fn pin_vars(&self) -> PinVarsSettings {
+        self.pin_vars.lock().unwrap().clone()
+    }
+
+    pub fn set_pin_vars(&self, vars: PinVarsSettings) {
+        *self.pin_vars.lock().unwrap() = vars;
     }
 
     /// 套用新設定;關閉時一併清空一般歷史(釘選保留),上限變小時立即裁切。
@@ -353,19 +365,23 @@ pub fn list_clipboard(clips: State<'_, SharedClips>) -> ClipList {
     // 分開取得、各自立即釋放,不同時持有兩個鎖
     let items = clips.entries.lock().unwrap().iter().map(HistoryEntry::to_view).collect();
     let pins = clips.pins.lock().unwrap().clone();
-    ClipList { enabled: clips.settings().enabled, pins, items }
+    ClipList { enabled: clips.settings().enabled, pins, items, pin_vars: clips.pin_vars() }
 }
 
-/// 把歷史或釘選中的一筆放回剪貼簿(文字或圖片)。釘選項目若含 `{{date}}` 等動態變數,會於複製當下展開。
+/// 把歷史或釘選中的一筆放回剪貼簿(文字或圖片)。釘選項目若含動態或自訂變數,會於複製當下展開。
 #[tauri::command]
 pub async fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), String> {
     match clips.find(id).ok_or("找不到這筆內容")? {
         CopyTarget::Text { text: raw, is_pin } => {
             let text = if is_pin {
-                cliplogic::expand_pin_vars(&raw, platform::local_now())
+                let vars = clips.pin_vars();
+                cliplogic::expand_pin_vars(&raw, platform::local_now(), &vars)
             } else {
                 raw.clone()
             };
+            if is_pin && text.trim().is_empty() {
+                return Err("變數展開後為空白,請先到設定填寫自訂變數".into());
+            }
             let expanded_changed = is_pin && text != raw;
             if expanded_changed {
                 *clips.suppressed_text.lock().unwrap() = Some(text.clone());

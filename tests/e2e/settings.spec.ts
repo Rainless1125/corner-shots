@@ -126,3 +126,29 @@ test("主視窗切換主題時,開啟中的設定視窗會即時同步", async (
   await app.emit("theme-changed", true);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
+
+test("釘選自訂變數:可設定姓名/電話/Email/地址與三組自訂文字,還原預設不會清空個人內容", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "釘選自訂變數", exact: true }) });
+  await card.getByLabel(/MyName/).fill("王小明");
+  await card.getByLabel(/MyPhone/).fill("0912-345-678");
+  await card.getByLabel(/MyEmail/).fill("ming@example.com");
+  await card.getByLabel(/MyAddress/).fill("台北市信義區 1 號");
+  await card.getByLabel(/CustomText_01/).fill("統編 12345678");
+  await card.getByLabel(/CustomText_02/).fill("第二組內容");
+  await card.getByLabel(/CustomText_03/).fill("第三組內容");
+
+  // 還原預設應保留個人自訂變數
+  await page.getByRole("button", { name: "還原預設" }).click();
+  await expect(card.getByLabel(/MyName/)).toHaveValue("王小明");
+
+  await page.getByRole("button", { name: "儲存" }).click();
+  const [save] = await app.calls(/save_settings/);
+  expect(save).toContain('"myName":"王小明"');
+  expect(save).toContain('"myPhone":"0912-345-678"');
+  expect(save).toContain('"myEmail":"ming@example.com"');
+  expect(save).toContain('"myAddress":"台北市信義區 1 號"');
+  expect(save).toContain('"customText01":"統編 12345678"');
+  expect(save).toContain('"customText02":"第二組內容"');
+  expect(save).toContain('"customText03":"第三組內容"');
+});

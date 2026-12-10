@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { loadTheme, resolveDark } from "./lib/theme";
+import { CUSTOM_PIN_VARS, EMPTY_PIN_VARS, type PinVarsValues } from "./lib/pinVars";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { UpdateCard } from "./UpdateCard";
 
@@ -22,6 +23,7 @@ interface SettingsData {
   clipboard: { enabled: boolean; maxItems: number };
   popup: { closeMode: "leave" | "button" };
   hotkey: HotkeyConfig;
+  pinVars: PinVarsValues;
   autostart: boolean;
 }
 
@@ -89,7 +91,9 @@ export default function Settings() {
     const unTheme = listen<boolean>("theme-changed", (e) => {
       document.documentElement.dataset.theme = e.payload ? "dark" : "light";
     });
-    invoke<SettingsData>("get_settings").then(setData).catch((e) => setStatus({ kind: "error", text: String(e) }));
+    invoke<SettingsData>("get_settings")
+      .then((s) => setData({ ...s, pinVars: { ...EMPTY_PIN_VARS, ...(s.pinVars ?? {}) } }))
+      .catch((e) => setStatus({ kind: "error", text: String(e) }));
     return () => {
       window.removeEventListener("storage", onStorage);
       mq.removeEventListener("change", syncTheme);
@@ -113,7 +117,16 @@ export default function Settings() {
   const save = async () => {
     endRecord();
     try {
-      await invoke("save_settings", { settings: { library: data.library, hotCorner: data.hotCorner, clipboard: data.clipboard, popup: data.popup, hotkey: data.hotkey } });
+      await invoke("save_settings", {
+        settings: {
+          library: data.library,
+          hotCorner: data.hotCorner,
+          clipboard: data.clipboard,
+          popup: data.popup,
+          hotkey: data.hotkey,
+          pinVars: data.pinVars,
+        },
+      });
       setDirty(false);
       setStatus({ kind: "ok", text: "已儲存,立即生效" });
     } catch (e) {
@@ -333,6 +346,39 @@ export default function Settings() {
             onChange={(e) => patch((d) => ({ ...d, clipboard: { ...d.clipboard, maxItems: Number(e.target.value) } }))}
           />
         </label>
+      </section>
+
+      <section className="card">
+        <h2>釘選自訂變數</h2>
+        <p className="card-desc">在「釘選」分頁寫入下方變數(例如 <code>{"{{MyName}}"}</code>),點擊複製時會自動替換為這裡填寫的內容;僅保存在本機 <code>data\settings.json</code>。</p>
+        <div className="var-grid">
+          {CUSTOM_PIN_VARS.map((v) => (
+            <label key={v.field} className="var-field">
+              <span className="var-label">
+                {v.label}
+                <code>{v.token}</code>
+              </span>
+              {v.multiline ? (
+                <textarea
+                  className="text var-area"
+                  rows={2}
+                  value={data.pinVars[v.field]}
+                  placeholder={v.placeholder}
+                  spellCheck={false}
+                  onChange={(e) => patch((d) => ({ ...d, pinVars: { ...d.pinVars, [v.field]: e.target.value } }))}
+                />
+              ) : (
+                <input
+                  className="text"
+                  value={data.pinVars[v.field]}
+                  placeholder={v.placeholder}
+                  spellCheck={false}
+                  onChange={(e) => patch((d) => ({ ...d, pinVars: { ...d.pinVars, [v.field]: e.target.value } }))}
+                />
+              )}
+            </label>
+          ))}
+        </div>
       </section>
 
       <section className="card">

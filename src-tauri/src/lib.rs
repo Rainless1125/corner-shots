@@ -47,7 +47,7 @@ pub fn run() {
     let hotkey_settings = loaded.hotkey.clone();
 
     let library = library::Library::new(loaded.library);
-    let clips = clipboard::ClipHistory::new(loaded.clipboard);
+    let clips = clipboard::ClipHistory::new(loaded.clipboard, loaded.pin_vars);
     let shortcut_store = shortcuts::ShortcutStore::load();
     let note_store = notes::NoteStore::load();
 

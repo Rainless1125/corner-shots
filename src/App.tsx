@@ -520,7 +520,7 @@ export default function App() {
           </>
         ) : (() => {
           const isDynamic = preview.pinned && hasPinVars(preview.entry.text);
-          const shownText = isDynamic ? expandPinVars(preview.entry.text) : preview.entry.text;
+          const shownText = isDynamic ? expandPinVars(preview.entry.text, clips?.pinVars) : preview.entry.text;
           return (
             <>
               <pre className="preview-text">{shownText.slice(0, 4000)}</pre>

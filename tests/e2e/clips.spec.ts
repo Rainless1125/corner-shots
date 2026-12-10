@@ -131,3 +131,32 @@ test("剪貼簿圖片紀錄:顯示縮圖與尺寸、無釘選鈕、點擊複製�
   await imgCard.locator(".clip-btn.del").click();
   await expect(page.locator(".clip")).toHaveCount(0);
 });
+
+test("釘選個人自訂變數:即時帶入設定值預覽,未填寫的變數提示前往設定,hover 顯示展開結果", async ({ app, page }) => {
+  await app.open({
+    tab: "pins",
+    pins: [],
+    pinVars: { myName: "王小明", myPhone: "0912-345-678", customText01: "統編 12345678" },
+  });
+  await app.show("button");
+  await page.getByRole("button", { name: "新增釘選" }).click();
+
+  await page.getByRole("button", { name: "{{MyName}}", exact: true }).click();
+  await page.locator(".pin-input").type(" / ");
+  await page.getByRole("button", { name: "{{MyPhone}}", exact: true }).click();
+  await page.locator(".pin-input").type(" / ");
+  await page.getByRole("button", { name: "{{CustomText_01}}", exact: true }).click();
+  await expect(page.locator(".pin-preview")).toContainText("王小明 / 0912-345-678 / 統編 12345678");
+  await expect(page.locator(".pin-preview-warn")).toHaveCount(0);
+
+  // 插入尚未在設定填寫的變數會出現「前往設定」提示
+  await page.getByRole("button", { name: "{{MyEmail}}", exact: true }).click();
+  await expect(page.locator(".pin-preview-warn")).toContainText("{{MyEmail}} 尚未填寫");
+  await page.getByRole("button", { name: "前往設定" }).click();
+  expect(await app.calls(/open_settings/)).toEqual(["open_settings"]);
+
+  await page.getByRole("button", { name: "新增", exact: true }).click();
+  await expect(page.locator(".clip-badge")).toHaveText(["動態"]);
+  await page.locator(".clip").first().hover();
+  await expect(page.locator(".preview.is-open .preview-text")).toContainText("王小明 / 0912-345-678 / 統編 12345678");
+});
