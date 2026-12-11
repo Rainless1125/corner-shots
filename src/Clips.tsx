@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { groupByDay } from "./lib/group";
 import { CUSTOM_PIN_VARS, expandPinVars, hasPinVars, TIME_PIN_VARS, unsetCustomVars, type PinVarsValues } from "./lib/pinVars";
@@ -209,11 +209,28 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
+  const pendingCaret = useRef<number | null>(null);
 
   // 視窗收起或切回歷史分頁時關閉表單
   useEffect(() => {
-    if (!data || mode !== "pins") { setForm(null); setError(null); }
+    if (!data || mode !== "pins") { pendingCaret.current = null; setForm(null); setError(null); }
   }, [data, mode]);
+
+  // 表單開啟後立即同步捲動與聚焦,避免使用者剛打開就點變數按鈕時還未取得焦點
+  useLayoutEffect(() => {
+    if (!form) return;
+    formRef.current?.scrollIntoView({ block: "nearest" });
+    inputRef.current?.focus();
+  }, [form]);
+
+  // 插入變數後於 DOM 更新當下同步設定游標位置,避免 setTimeout 在快速打字後把游標拉回舊位置
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null || !inputRef.current) return;
+    const pos = pendingCaret.current;
+    pendingCaret.current = null;
+    inputRef.current.focus();
+    inputRef.current.setSelectionRange(pos, pos);
+  }, [draft]);
 
   // 表單關閉或元件卸載時結束輸入狀態,避免視窗卡住不自動收起
   const formOpen = form !== null;
@@ -238,29 +255,28 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   if (!data) return null;
 
   const openForm = (f: PinForm, initial = "") => {
+    pendingCaret.current = null;
     setForm(f);
     setDraft(initial);
     setError(null);
-    window.setTimeout(() => {
-      formRef.current?.scrollIntoView({ block: "nearest" });
-      inputRef.current?.focus();
-    }, 0);
   };
-  const closeForm = () => { setForm(null); setError(null); };
+  const closeForm = () => { pendingCaret.current = null; setForm(null); setError(null); };
 
   const insertVar = (token: string) => {
     const el = inputRef.current;
-    const start = el?.selectionStart ?? draft.length;
-    const end = el?.selectionEnd ?? draft.length;
+    const focused = el !== null && document.activeElement === el;
+    const start = focused ? (el.selectionStart ?? draft.length) : draft.length;
+    const end = focused ? (el.selectionEnd ?? draft.length) : draft.length;
     const next = draft.slice(0, start) + token + draft.slice(end);
-    setDraft(next);
+    const pos = start + token.length;
     setError(null);
-    window.setTimeout(() => {
-      if (!inputRef.current) return;
-      inputRef.current.focus();
-      const pos = start + token.length;
-      inputRef.current.setSelectionRange(pos, pos);
-    }, 0);
+    if (next === draft) {
+      el?.focus();
+      el?.setSelectionRange(pos, pos);
+      return;
+    }
+    pendingCaret.current = pos;
+    setDraft(next);
   };
 
   const submit = async () => {

@@ -58,18 +58,26 @@ test("儲存設定:送出關閉方式與快捷鍵", async ({ app, page }) => {
   expect(save).toContain('"hotkey":{"enabled":false,"keys":"Ctrl+Alt+Space","ocrEnabled":false,"ocrKeys":"Ctrl+Alt+KeyO","colorEnabled":false,"colorKeys":"Ctrl+Alt+KeyC"}');
 });
 
-test("停用熱角開關:關閉時停用停留時間與熱區大小、保留角落選擇,還原預設會重新啟用", async ({ app, page }) => {
+test("停用熱角與全螢幕暫停開關:關閉熱角時停用子選項並保留角落選擇,還原預設全部恢復", async ({ app, page }) => {
   await app.open({}, "/?view=settings");
   const card = page.locator(".card", { has: page.getByRole("heading", { name: "觸發角落", exact: true }) });
-  const toggle = card.locator('input[role="switch"]');
+  const toggle = card.locator('input[role="switch"]').nth(0);
+  const skipFs = card.locator('input[role="switch"]').nth(1);
   const sliders = card.locator('input[type="range"]');
 
   await expect(toggle).toBeChecked();
+  await expect(skipFs).toBeChecked();
+  await expect(skipFs).toBeEnabled();
   await expect(sliders.nth(0)).toBeEnabled();
   await expect(sliders.nth(1)).toBeEnabled();
 
+  // 可單獨關閉「全螢幕程式時暫停熱角」
+  await skipFs.click();
+  await expect(skipFs).not.toBeChecked();
+
   await toggle.click();
   await expect(toggle).not.toBeChecked();
+  await expect(skipFs).toBeDisabled();
   await expect(sliders.nth(0)).toBeDisabled();
   await expect(sliders.nth(1)).toBeDisabled();
 
@@ -77,11 +85,13 @@ test("停用熱角開關:關閉時停用停留時間與熱區大小、保留角�
   await card.getByRole("radio", { name: "左上" }).click();
   await page.getByRole("button", { name: "儲存" }).click();
   const [save] = await app.calls(/save_settings/);
-  expect(save).toContain('"hotCorner":{"enabled":false,"corner":"top-left","edgePx":5,"dwellMs":250}');
+  expect(save).toContain('"hotCorner":{"enabled":false,"skipFullscreen":false,"corner":"top-left","edgePx":5,"dwellMs":250}');
 
-  // 還原預設會重新開啟熱角並恢復右下角
+  // 還原預設會重新開啟熱角與全螢幕暫停並恢復右下角
   await page.getByRole("button", { name: "還原預設" }).click();
   await expect(toggle).toBeChecked();
+  await expect(skipFs).toBeChecked();
+  await expect(skipFs).toBeEnabled();
   await expect(sliders.nth(0)).toBeEnabled();
   await expect(card.getByRole("radio", { name: "右下" })).toHaveAttribute("aria-checked", "true");
 });

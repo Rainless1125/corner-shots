@@ -206,27 +206,74 @@ pub fn focus_window(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
-/// 前景是否有全螢幕程式(遊戲、簡報、全螢幕影片)。查詢失敗時視為否。
+/// 檢查目前前景視窗是否真的完整蓋住「游標所在螢幕」(遊戲、簡報、全螢幕影片)。
+/// 不使用系統層級的 SHQueryUserNotificationState:它在雙螢幕播放全螢幕影片、遠端桌面
+/// 或特定背景程式存在時會對整個系統持續回報 QUNS_BUSY,導致另一顆螢幕熱角失效。
+/// 若有符合的全螢幕視窗,回傳其 Win32 視窗類別名稱(不含視窗標題等個人資訊,僅供 debug.log)。
 #[cfg(windows)]
-pub fn fullscreen_app_active() -> bool {
-    use windows_sys::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-        QUNS_RUNNING_D3D_FULL_SCREEN,
+pub fn fullscreen_window_on(monitor: Rect) -> Option<String> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     };
+
     unsafe {
-        let mut state = 0;
-        if SHQueryUserNotificationState(&mut state) != 0 {
-            return false;
+        let fg = GetForegroundWindow();
+        if fg.is_null() || fg == GetDesktopWindow() || fg == GetShellWindow() {
+            return None;
         }
-        state == QUNS_BUSY
-            || state == QUNS_RUNNING_D3D_FULL_SCREEN
-            || state == QUNS_PRESENTATION_MODE
+        if IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 {
+            return None;
+        }
+        // 不擋本程式自己的視窗
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, &mut pid);
+        if pid == std::process::id() {
+            return None;
+        }
+        // 排除被系統隱藏(例如另一個虛擬桌面)的 UWP 視窗
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            fg,
+            DWMWA_CLOAKED as u32,
+            &mut cloaked as *mut u32 as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        ) == 0
+            && cloaked != 0
+        {
+            return None;
+        }
+        let mut class_buf = [0u16; 128];
+        let len = GetClassNameW(fg, class_buf.as_mut_ptr(), class_buf.len() as i32);
+        let class = if len > 0 { String::from_utf16_lossy(&class_buf[..len as usize]) } else { String::new() };
+        if crate::geometry::is_shell_desktop_class(&class) {
+            return None;
+        }
+        // 優先用 DWMWA_EXTENDED_FRAME_BOUNDS 扣除 Win10/11 不可見外框陰影,避免一般最大化視窗誤判
+        let mut wr: RECT = std::mem::zeroed();
+        let got_dwm = DwmGetWindowAttribute(
+            fg,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut wr as *mut RECT as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        ) == 0;
+        if !got_dwm && GetWindowRect(fg, &mut wr) == 0 {
+            return None;
+        }
+        let win = Rect { left: wr.left, top: wr.top, right: wr.right, bottom: wr.bottom };
+        if crate::geometry::covers_monitor(win, monitor) {
+            Some(class)
+        } else {
+            None
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn fullscreen_app_active() -> bool {
-    false
+pub fn fullscreen_window_on(_monitor: Rect) -> Option<String> {
+    None
 }
 
 // ---------------- 剪貼簿 ----------------
