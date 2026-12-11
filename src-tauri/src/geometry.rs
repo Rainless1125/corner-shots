@@ -86,6 +86,27 @@ pub fn place_in_corner(work: Rect, corner: Corner, w: i32, h: i32, margin: i32) 
     Rect { left, top, right: left + w, bottom: top + h }
 }
 
+/// 判斷視窗矩形是否完整蓋住指定螢幕(用於判斷游標所在螢幕上是否有全螢幕程式)。
+/// 刻意不放寬容差:自動隱藏工作列會保留 1~2px 邊界,確保一般最大化視窗不會被誤判為全螢幕。
+pub fn covers_monitor(win: Rect, monitor: Rect) -> bool {
+    win.width() > 0
+        && win.height() > 0
+        && monitor.width() > 0
+        && monitor.height() > 0
+        && win.left <= monitor.left
+        && win.top <= monitor.top
+        && win.right >= monitor.right
+        && win.bottom >= monitor.bottom
+}
+
+/// 桌面與工作列本身覆蓋整個螢幕,但不是全螢幕程式(例如按 Win+D 時前景會是 Progman/WorkerW)。
+pub fn is_shell_desktop_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +159,30 @@ mod tests {
         assert!(region.contains(1919, 1079)); // 熱區
         assert!(region.contains(1700, 1060)); // 工作列上、熱區與視窗之間
         assert!(!region.contains(100, 100));
+    }
+
+    #[test]
+    fn covers_monitor_distinguishes_fullscreen_from_maximized_and_other_monitors() {
+        let m1 = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let m2 = Rect { left: 1920, top: 0, right: 3840, bottom: 1080 };
+        // 真正全螢幕蓋住主螢幕
+        assert!(covers_monitor(m1, m1));
+        assert!(covers_monitor(Rect { left: -1, top: -1, right: 1921, bottom: 1081 }, m1));
+        // 副螢幕全螢幕不應影響主螢幕
+        assert!(!covers_monitor(m2, m1));
+        assert!(covers_monitor(m2, m2));
+        // 一般最大化視窗(含工作列或自動隱藏工作列留 1~2px)不算全螢幕
+        assert!(!covers_monitor(Rect { left: 0, top: 0, right: 1920, bottom: 1040 }, m1));
+        assert!(!covers_monitor(Rect { left: 0, top: 0, right: 1920, bottom: 1078 }, m1));
+        assert!(!covers_monitor(Rect { left: 0, top: 0, right: 1920, bottom: 1079 }, m1));
+    }
+
+    #[test]
+    fn shell_desktop_classes_excluded() {
+        assert!(is_shell_desktop_class("Progman"));
+        assert!(is_shell_desktop_class("WorkerW"));
+        assert!(is_shell_desktop_class("Shell_TrayWnd"));
+        assert!(is_shell_desktop_class("Shell_SecondaryTrayWnd"));
+        assert!(!is_shell_desktop_class("Chrome_WidgetWin_1"));
     }
 }

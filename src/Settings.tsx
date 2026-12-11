@@ -19,7 +19,7 @@ interface HotkeyConfig {
 }
 interface SettingsData {
   library: { folder: string; maxItems: number };
-  hotCorner: { enabled: boolean; corner: Corner; edgePx: number; dwellMs: number };
+  hotCorner: { enabled: boolean; skipFullscreen: boolean; corner: Corner; edgePx: number; dwellMs: number };
   clipboard: { enabled: boolean; maxItems: number };
   popup: { closeMode: "leave" | "button" };
   hotkey: HotkeyConfig;
@@ -35,7 +35,7 @@ const CORNERS: { id: Corner; label: string }[] = [
 ];
 
 const DEFAULTS = {
-  maxItems: 60, hotCornerEnabled: true, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
+  maxItems: 60, hotCornerEnabled: true, skipFullscreen: true, corner: "bottom-right" as Corner, edgePx: 5, dwellMs: 250, clipEnabled: true, clipMax: 50,
   closeMode: "leave" as const,
   hotkeyEnabled: false, hotkeyKeys: "Ctrl+Alt+Space",
   ocrEnabled: false, ocrKeys: "Ctrl+Alt+KeyO",
@@ -92,7 +92,11 @@ export default function Settings() {
       document.documentElement.dataset.theme = e.payload ? "dark" : "light";
     });
     invoke<SettingsData>("get_settings")
-      .then((s) => setData({ ...s, pinVars: { ...EMPTY_PIN_VARS, ...(s.pinVars ?? {}) } }))
+      .then((s) => setData({
+        ...s,
+        hotCorner: { ...s.hotCorner, skipFullscreen: s.hotCorner.skipFullscreen ?? true },
+        pinVars: { ...EMPTY_PIN_VARS, ...(s.pinVars ?? {}) },
+      }))
       .catch((e) => setStatus({ kind: "error", text: String(e) }));
     return () => {
       window.removeEventListener("storage", onStorage);
@@ -148,7 +152,13 @@ export default function Settings() {
     patch((d) => ({
       ...d,
       library: { ...d.library, maxItems: DEFAULTS.maxItems },
-      hotCorner: { enabled: DEFAULTS.hotCornerEnabled, corner: DEFAULTS.corner, edgePx: DEFAULTS.edgePx, dwellMs: DEFAULTS.dwellMs },
+      hotCorner: {
+        enabled: DEFAULTS.hotCornerEnabled,
+        skipFullscreen: DEFAULTS.skipFullscreen,
+        corner: DEFAULTS.corner,
+        edgePx: DEFAULTS.edgePx,
+        dwellMs: DEFAULTS.dwellMs,
+      },
       clipboard: { enabled: DEFAULTS.clipEnabled, maxItems: DEFAULTS.clipMax },
       popup: { closeMode: DEFAULTS.closeMode },
       hotkey: {
@@ -220,6 +230,17 @@ export default function Settings() {
             type="range" min={1} max={30} step={1} value={data.hotCorner.edgePx}
             disabled={!data.hotCorner.enabled}
             onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, edgePx: Number(e.target.value) } }))}
+          />
+        </label>
+        <label className="switch-row" style={{ marginTop: 12 }}>
+          <span>
+            全螢幕程式時暫停熱角
+            <small>只檢查游標所在螢幕是否有全螢幕前景視窗(遊戲、簡報、全螢幕影片),不影響另一顆螢幕。</small>
+          </span>
+          <input
+            type="checkbox" role="switch" checked={data.hotCorner.skipFullscreen}
+            disabled={!data.hotCorner.enabled}
+            onChange={(e) => patch((d) => ({ ...d, hotCorner: { ...d.hotCorner, skipFullscreen: e.target.checked } }))}
           />
         </label>
       </section>

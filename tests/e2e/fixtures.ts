@@ -33,7 +33,7 @@ const DEFAULT_PIN_VARS = {
 
 const DEFAULT_SETTINGS = {
   library: { folder: "C:\\Users\\me\\Pictures\\Screenshots", maxItems: 60 },
-  hotCorner: { enabled: true, corner: "bottom-right", edgePx: 5, dwellMs: 250 },
+  hotCorner: { enabled: true, skipFullscreen: true, corner: "bottom-right", edgePx: 5, dwellMs: 250 },
   clipboard: { enabled: true, maxItems: 50 },
   popup: { closeMode: "leave" },
   hotkey: {

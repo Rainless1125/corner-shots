@@ -18,6 +18,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(60);
 pub struct HotCornerConfig {
     /// 是否啟用游標停在角落自動彈出;關閉時仍可用快捷鍵或系統匣開啟
     pub enabled: bool,
+    /// 前景有全螢幕程式蓋滿「游標所在螢幕」時暫停熱角(不影響另一顆螢幕)
+    pub skip_fullscreen: bool,
     pub corner: Corner,
     /// 熱區邊長(邏輯像素,會依螢幕縮放換算成實體像素)
     pub edge_px: u32,
@@ -27,7 +29,7 @@ pub struct HotCornerConfig {
 
 impl Default for HotCornerConfig {
     fn default() -> Self {
-        Self { enabled: true, corner: Corner::BottomRight, edge_px: 5, dwell_ms: 250 }
+        Self { enabled: true, skip_fullscreen: true, corner: Corner::BottomRight, edge_px: 5, dwell_ms: 250 }
     }
 }
 
@@ -85,6 +87,12 @@ pub fn spawn(app: AppHandle, config: SharedConfig, popup: SharedPopup) {
                 let cfg = config.lock().unwrap().clone();
                 let info = if cfg.enabled { cursor_info() } else { None };
                 if let Some(payload) = evaluate(&mut trigger, &cfg, info, Instant::now()) {
+                    if cfg.skip_fullscreen {
+                        if let Some(class) = crate::platform::fullscreen_window_on(payload.monitor) {
+                            crate::debuglog::log(&format!("hot-corner skipped: fullscreen class={class}"));
+                            continue;
+                        }
+                    }
                     let _ = app.emit(EVENT_TRIGGERED, payload.clone());
                     popup::show(&app, &popup, &payload, popup::ShowSource::HotCorner);
                 }
@@ -106,12 +114,14 @@ mod tests {
     fn default_is_enabled() {
         let cfg = HotCornerConfig::default();
         assert!(cfg.enabled);
+        assert!(cfg.skip_fullscreen);
     }
 
     #[test]
     fn deserializes_legacy_json_without_enabled() {
         let cfg: HotCornerConfig = serde_json::from_str(r#"{"corner":"top-left","edgePx":8,"dwellMs":300}"#).unwrap();
         assert!(cfg.enabled);
+        assert!(cfg.skip_fullscreen);
         assert_eq!(cfg.corner, Corner::TopLeft);
         assert_eq!(cfg.edge_px, 8);
         assert_eq!(cfg.dwell_ms, 300);
@@ -119,8 +129,10 @@ mod tests {
 
     #[test]
     fn deserializes_disabled_flag() {
-        let cfg: HotCornerConfig = serde_json::from_str(r#"{"enabled":false,"corner":"bottom-right","edgePx":5,"dwellMs":250}"#).unwrap();
+        let cfg: HotCornerConfig =
+            serde_json::from_str(r#"{"enabled":false,"skipFullscreen":false,"corner":"bottom-right","edgePx":5,"dwellMs":250}"#).unwrap();
         assert!(!cfg.enabled);
+        assert!(!cfg.skip_fullscreen);
     }
 
     #[test]

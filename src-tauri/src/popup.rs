@@ -9,7 +9,9 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 use crate::geometry::{corner_zone, place_in_corner, Rect};
 use crate::hot_corner::{SharedConfig, TriggerPayload};
 use crate::debuglog;
-use crate::platform::{self, cursor_info};
+#[cfg(windows)]
+use crate::platform;
+use crate::platform::cursor_info;
 use crate::trigger::DwellTrigger;
 
 pub const EVENT_SHOWN: &str = "popup-shown";
@@ -109,12 +111,9 @@ pub fn setup_window(app: &AppHandle) {
     let _ = app;
 }
 
-/// 定位後在不搶焦點的情況下顯示。熱角觸發時會略過全螢幕程式。
+/// 定位後在不搶焦點的情況下顯示(全螢幕過濾已於 hot_corner 層依游標所在螢幕處理)。
 pub fn show(app: &AppHandle, popup: &SharedPopup, payload: &TriggerPayload, source: ShowSource) {
     if popup.visible.load(Ordering::SeqCst) || popup.picking.load(Ordering::SeqCst) {
-        return;
-    }
-    if source == ShowSource::HotCorner && platform::fullscreen_app_active() {
         return;
     }
     let Some(win) = app.get_webview_window("main") else { return };
