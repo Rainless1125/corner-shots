@@ -160,3 +160,20 @@ test("釘選個人自訂變數:即時帶入設定值預覽,未填寫的變數提
   await page.locator(".clip").first().hover();
   await expect(page.locator(".preview.is-open .preview-text")).toContainText("王小明 / 0912-345-678 / 統編 12345678");
 });
+
+test("釘選插入變數:游標停在文字中間插入後立即續打不會錯位", async ({ app, page }) => {
+  await app.open({ tab: "pins", pins: [] });
+  await app.show("button");
+  await page.getByRole("button", { name: "新增釘選" }).click();
+  const textarea = page.locator(".pin-input");
+  await textarea.fill("收件人：結束");
+  await textarea.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(4, 4);
+  });
+  await page.getByRole("button", { name: "{{MyName}}", exact: true }).click();
+  await page.keyboard.type(" / ");
+  await page.getByRole("button", { name: "{{MyPhone}}", exact: true }).click();
+  await expect(textarea).toHaveValue("收件人：{{MyName}} / {{MyPhone}}結束");
+});
+
