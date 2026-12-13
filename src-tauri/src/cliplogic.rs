@@ -312,6 +312,7 @@ pub struct LocalNow {
     pub weekday: u8,
     pub hour: u8,
     pub minute: u8,
+    pub second: u8,
 }
 
 const WEEKDAYS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
@@ -383,6 +384,61 @@ pub fn expand_pin_vars(text: &str, now: LocalNow, vars: &PinVarsSettings) -> Str
     }
     out.push_str(rest);
     out
+}
+
+/// 剪貼簿圖片快速儲存的預設檔名主體(不含副檔名):例如 `clip_20261213_113712`
+pub fn clip_image_stem(now: LocalNow) -> String {
+    format!(
+        "clip_{:04}{:02}{:02}_{:02}{:02}{:02}",
+        now.year, now.month, now.day, now.hour, now.minute, now.second
+    )
+}
+
+/// 在指定資料夾挑出不撞檔的 `.png` 路徑(`clip_...png`、`clip_..._1.png` …)
+pub fn pick_unique_png_path(
+    dir: &std::path::Path,
+    stem: &str,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Result<std::path::PathBuf, String> {
+    let first = dir.join(format!("{stem}.png"));
+    if !exists(&first) {
+        return Ok(first);
+    }
+    for n in 1..=999 {
+        let candidate = dir.join(format!("{stem}_{n}.png"));
+        if !exists(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err("資料夾中已有過多同名圖片,請稍後再試".into())
+}
+
+/// 整理使用者透過另存新檔選取的圖片路徑:去空白、不可為空;若沒有 `.png` / `.jpg` / `.jpeg` 副檔名則自動補 `.png`
+pub fn normalize_save_image_path(path: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("請指定儲存路徑".into());
+    }
+    let p = std::path::PathBuf::from(trimmed);
+    let has_supported_ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
+        .unwrap_or(false);
+    if has_supported_ext {
+        return Ok(p);
+    }
+    let mut os = p.into_os_string();
+    os.push(".png");
+    Ok(std::path::PathBuf::from(os))
+}
+
+/// 是否以 JPEG 格式編碼儲存(依副檔名判斷)
+pub fn is_jpeg_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg"))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -535,7 +591,7 @@ mod tests {
 
     #[test]
     fn expand_pin_vars_replaces_supported_tokens_only() {
-        let now = LocalNow { year: 2026, month: 4, day: 7, weekday: 2, hour: 9, minute: 5 };
+        let now = LocalNow { year: 2026, month: 4, day: 7, weekday: 2, hour: 9, minute: 5, second: 8 };
         let vars = PinVarsSettings {
             my_name: "王小明".into(),
             my_phone: "0912-345-678".into(),
@@ -594,5 +650,28 @@ mod tests {
         assert_eq!(hash_rgba(2, 2, &a), hash_rgba(2, 2, &a));
         assert_ne!(hash_rgba(2, 2, &a), hash_rgba(2, 2, &b));
         assert_ne!(hash_rgba(2, 2, &a), hash_rgba(4, 1, &a));
+    }
+
+    #[test]
+    fn clip_image_save_paths_dedup_and_normalize() {
+        let now = LocalNow { year: 2026, month: 12, day: 13, weekday: 0, hour: 9, minute: 4, second: 5 };
+        assert_eq!(clip_image_stem(now), "clip_20261213_090405");
+
+        let dir = std::path::Path::new("/shots");
+        let existing = std::collections::HashSet::from([
+            dir.join("clip_20261213_090405.png"),
+            dir.join("clip_20261213_090405_1.png"),
+        ]);
+        let picked = pick_unique_png_path(dir, "clip_20261213_090405", |p| existing.contains(p)).unwrap();
+        assert_eq!(picked, dir.join("clip_20261213_090405_2.png"));
+
+        assert!(normalize_save_image_path("   ").is_err());
+        assert_eq!(normalize_save_image_path("/tmp/demo").unwrap(), std::path::PathBuf::from("/tmp/demo.png"));
+        assert_eq!(normalize_save_image_path("/tmp/2026.12.13").unwrap(), std::path::PathBuf::from("/tmp/2026.12.13.png"));
+        assert_eq!(normalize_save_image_path("/tmp/a.PNG").unwrap(), std::path::PathBuf::from("/tmp/a.PNG"));
+        let jpg = normalize_save_image_path("/tmp/a.jpg").unwrap();
+        assert_eq!(jpg, std::path::PathBuf::from("/tmp/a.jpg"));
+        assert!(is_jpeg_path(&jpg));
+        assert!(!is_jpeg_path(std::path::Path::new("/tmp/a.png")));
     }
 }

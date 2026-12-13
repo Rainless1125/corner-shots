@@ -53,7 +53,7 @@ pub fn load() -> Settings {
 }
 
 /// 先寫暫存檔再取代,避免寫到一半斷電造成設定損毀。
-fn save_to_disk(s: &Settings) -> Result<(), String> {
+pub(crate) fn save_to_disk(s: &Settings) -> Result<(), String> {
     let path = file();
     let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
@@ -123,20 +123,41 @@ pub fn set_autostart(app: AppHandle, tray: State<'_, TrayState>, enabled: bool) 
     Ok(actual)
 }
 
+fn sanitize_tab(tab: Option<&str>) -> Option<&'static str> {
+    match tab {
+        Some("general") => Some("general"),
+        Some("hotkey") => Some("hotkey"),
+        Some("vars") => Some("vars"),
+        Some("backup") => Some("backup"),
+        _ => None,
+    }
+}
+
 #[tauri::command]
-pub fn open_settings(app: AppHandle) -> Result<(), String> {
-    open_settings_window(&app)
+pub fn open_settings(app: AppHandle, tab: Option<String>) -> Result<(), String> {
+    open_settings_window_at(&app, sanitize_tab(tab.as_deref()))
 }
 
 /// 設定視窗是一般視窗(可取得焦點、可輸入),與不搶焦點的彈出視窗分開。
 pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
+    open_settings_window_at(app, None)
+}
+
+fn open_settings_window_at(app: &AppHandle, tab: Option<&'static str>) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        if let Some(t) = tab {
+            let _ = app.emit_to("settings", "settings-tab", t);
+        }
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html?view=settings".into()))
+    let url = match tab {
+        Some(t) => format!("index.html?view=settings&tab={t}"),
+        None => "index.html?view=settings".to_string(),
+    };
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
         .title("corner-shots 設定")
         .inner_size(460.0, 640.0)
         .resizable(false)

@@ -21,10 +21,10 @@ pub struct ShortcutStore {
 pub type SharedShortcuts = Arc<ShortcutStore>;
 
 /// shortcuts.json 的格式(id 每次啟動重新配發)
-#[derive(Debug, Serialize, Deserialize)]
-struct Record {
-    name: String,
-    target: String,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ShortcutRecord {
+    pub(crate) name: String,
+    pub(crate) target: String,
 }
 
 /// 給前端:附上目前的類型(網址、資料夾、檔案、找不到)
@@ -47,7 +47,7 @@ impl ShortcutStore {
         let store = Arc::new(Self { items: Mutex::new(Vec::new()), next_id: AtomicU64::new(1) });
         let path = file();
         if let Ok(text) = fs::read_to_string(&path) {
-            match serde_json::from_str::<Vec<Record>>(&text) {
+            match serde_json::from_str::<Vec<ShortcutRecord>>(&text) {
                 Ok(records) => {
                     let mut items = store.items.lock().unwrap();
                     for r in records.into_iter().take(MAX_SHORTCUTS) {
@@ -68,13 +68,41 @@ impl ShortcutStore {
 
     /// 先寫暫存檔再取代,避免寫到一半造成檔案損毀。
     fn save(&self) -> Result<(), String> {
-        let records: Vec<Record> =
-            self.items.lock().unwrap().iter().map(|s| Record { name: s.name.clone(), target: s.target.clone() }).collect();
+        let records = self.export_records();
         let path = file();
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
         fs::write(&tmp, text).map_err(|e| format!("無法儲存捷徑:{e}"))?;
         fs::rename(&tmp, &path).map_err(|e| format!("無法儲存捷徑:{e}"))
+    }
+
+    /// 匯出目前全部捷徑(供備份使用)
+    pub(crate) fn export_records(&self) -> Vec<ShortcutRecord> {
+        self.items
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| ShortcutRecord { name: s.name.clone(), target: s.target.clone() })
+            .collect()
+    }
+
+    /// 匯入備份時整批取代捷徑清單(驗證、去重、重新配發 id 並寫入 shortcuts.json)
+    pub(crate) fn replace_all(&self, records: Vec<ShortcutRecord>) -> Result<usize, String> {
+        let count = {
+            let mut items = self.items.lock().unwrap();
+            items.clear();
+            for r in records.into_iter().take(MAX_SHORTCUTS) {
+                if let Ok((kind, target)) = shortlogic::normalize_target(&r.target) {
+                    if !items.iter().any(|s| s.target.eq_ignore_ascii_case(&target)) {
+                        let name = shortlogic::clean_name(&r.name, kind, &target);
+                        items.push(Shortcut { id: self.next_id.fetch_add(1, Ordering::Relaxed), name, target });
+                    }
+                }
+            }
+            items.len()
+        };
+        self.save()?;
+        Ok(count)
     }
 
     fn target_of(&self, id: u64) -> Result<String, String> {

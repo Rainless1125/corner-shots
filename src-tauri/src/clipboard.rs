@@ -63,11 +63,12 @@ pub struct FileView {
 }
 
 /// pins.json 的格式:只存文字與釘選時間(id 每次啟動重新配發)
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PinRecord {
-    text: String,
-    pinned_ms: u64,
+pub(crate) struct PinRecord {
+    pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) pinned_ms: u64,
 }
 
 fn pins_file() -> PathBuf {
@@ -147,18 +148,45 @@ impl ClipHistory {
 
     /// 先寫暫存檔再取代,避免寫到一半造成檔案損毀。
     fn save_pins(&self) -> Result<(), String> {
-        let records: Vec<PinRecord> = self
-            .pins
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|p| PinRecord { text: p.text.clone(), pinned_ms: p.copied_ms })
-            .collect();
+        let records = self.export_pins();
         let path = pins_file();
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
         fs::write(&tmp, text).map_err(|e| format!("無法儲存釘選:{e}"))?;
         fs::rename(&tmp, &path).map_err(|e| format!("無法儲存釘選:{e}"))
+    }
+
+    /// 匯出目前全部釘選項目(供備份使用)
+    pub(crate) fn export_pins(&self) -> Vec<PinRecord> {
+        self.pins
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| PinRecord { text: p.text.clone(), pinned_ms: p.copied_ms })
+            .collect()
+    }
+
+    /// 匯入備份時整批取代釘選清單(去重、濾除無效項目、同步寫入 pins.json 並清理歷史中的重複文字)
+    pub(crate) fn replace_pins(&self, records: Vec<PinRecord>) -> Result<usize, String> {
+        let count = {
+            // 維持「歷史 → 釘選」的鎖定順序避免死結
+            let mut entries = self.entries.lock().unwrap();
+            let mut pins = self.pins.lock().unwrap();
+            pins.clear();
+            for r in records.into_iter().take(cliplogic::MAX_PINS) {
+                if cliplogic::should_record(&r.text) && !pins.iter().any(|p| p.text == r.text) {
+                    let ts = if r.pinned_ms > 0 { r.pinned_ms } else { now_ms() };
+                    pins.push(ClipEntry { id: self.next_id(), text: r.text, copied_ms: ts });
+                }
+            }
+            entries.retain(|e| match &e.kind {
+                HistoryKind::Text(t) => !pins.iter().any(|p| p.text == *t),
+                HistoryKind::Image(_) => true,
+            });
+            pins.len()
+        };
+        self.save_pins()?;
+        Ok(count)
     }
 
     pub fn settings(&self) -> ClipboardSettings {
@@ -605,4 +633,96 @@ pub fn reorder_pins(app: AppHandle, clips: State<'_, SharedClips>, ids: Vec<u64>
     }
     let _ = app.emit(EVENT_CHANGED, ());
     clips.save_pins()
+}
+
+/// 以暫存檔原子寫入圖片(PNG 原樣無損寫出;若目標副檔名為 .jpg/.jpeg 則轉存高品質 JPEG)。
+/// 使用 `.tmp` 副檔名可避免截圖資料夾監看器在寫入中途讀取到不完整的圖片檔。
+fn write_image_atomic(png: &[u8], dest: &std::path::Path) -> Result<String, String> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "無效的儲存路徑".to_string())?;
+    if !parent.exists() {
+        return Err("指定的資料夾不存在".into());
+    }
+    let tmp = parent.join(format!(".corner-shots-{}-{}.tmp", std::process::id(), now_ms()));
+    let write_res = if cliplogic::is_jpeg_path(dest) {
+        let rgba = image::load_from_memory_with_format(png, ImageFormat::Png)
+            .map_err(|e| format!("無法讀取圖片:{e}"))?
+            .into_rgba8();
+        // JPEG 不支援透明通道:以白底混合半透明像素,避免透明圖存成 JPEG 後背景變全黑
+        let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+        for (dst, src) in rgb.pixels_mut().zip(rgba.pixels()) {
+            let a = src[3] as u16;
+            let inv = 255 - a;
+            dst[0] = ((src[0] as u16 * a + 255 * inv + 127) / 255) as u8;
+            dst[1] = ((src[1] as u16 * a + 255 * inv + 127) / 255) as u8;
+            dst[2] = ((src[2] as u16 * a + 255 * inv + 127) / 255) as u8;
+        }
+        let mut buf = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 92)
+            .encode_image(&rgb)
+            .map_err(|e| format!("無法編碼 JPEG 圖片:{e}"))?;
+        fs::write(&tmp, &buf).map_err(|e| format!("無法寫入圖片:{e}"))
+    } else {
+        fs::write(&tmp, png).map_err(|e| format!("無法寫入圖片:{e}"))
+    };
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("無法儲存圖片:{e}"));
+    }
+    Ok(dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dest.to_string_lossy().into_owned()))
+}
+
+/// 將剪貼簿記憶體中的圖片快速保存為 PNG 到目前設定的截圖資料夾,回傳儲存後的檔名。
+#[tauri::command]
+pub async fn save_clip_image_to_screenshots(
+    app: AppHandle,
+    clips: State<'_, SharedClips>,
+    lib: State<'_, crate::library::SharedLibrary>,
+    id: u64,
+) -> Result<String, String> {
+    let png = clips.image_bytes(id, true).ok_or("找不到這張圖片,可能已被清除")?;
+    let folder = lib.settings().folder;
+    let stem = cliplogic::clip_image_stem(platform::local_now());
+    let saved_name = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        if !folder.exists() {
+            fs::create_dir_all(&folder).map_err(|e| format!("無法建立截圖資料夾:{e}"))?;
+        }
+        let dest = cliplogic::pick_unique_png_path(&folder, &stem, |p| p.exists())?;
+        write_image_atomic(&png, &dest)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit(crate::library::EVENT_CHANGED, ());
+    Ok(saved_name)
+}
+
+/// 將剪貼簿記憶體中的圖片另存到使用者透過對話框選取的自訂路徑(支援 PNG 與 JPEG),回傳儲存後的檔名。
+#[tauri::command]
+pub async fn save_clip_image_as(
+    app: AppHandle,
+    clips: State<'_, SharedClips>,
+    lib: State<'_, crate::library::SharedLibrary>,
+    id: u64,
+    path: String,
+) -> Result<String, String> {
+    let png = clips.image_bytes(id, true).ok_or("找不到這張圖片,可能已被清除")?;
+    let dest = cliplogic::normalize_save_image_path(&path)?;
+    let shots_folder = lib.settings().folder;
+    let in_shots = dest.parent().map(|p| p == shots_folder).unwrap_or(false);
+    let saved_name = tauri::async_runtime::spawn_blocking(move || write_image_atomic(&png, &dest))
+        .await
+        .map_err(|e| e.to_string())??;
+    if in_shots {
+        let _ = app.emit(crate::library::EVENT_CHANGED, ());
+    }
+    Ok(saved_name)
 }

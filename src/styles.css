@@ -117,10 +117,21 @@ section h2 {
 }
 
 /* ---------- 設定視窗(一般視窗,不透明底色) ---------- */
-.settings { height: 100%; overflow-y: auto; padding: 20px 22px 14px; background: var(--fallback-bg); color: var(--text); }
+.settings { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--fallback-bg); color: var(--text); }
 :root[data-theme="light"] .settings { background: #f3f3f6; }
 :root[data-theme="dark"] .settings { background: #1f1f23; }
-.settings h1 { margin: 0 0 14px; font-size: 18px; font-weight: 600; }
+.settings-head { flex: none; padding: 16px 22px 10px; border-bottom: 1px solid var(--border); }
+.settings h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; }
+.settings .settings-tabs { display: flex; width: 100%; }
+.settings .settings-tabs button {
+  flex: 1; border: 0; background: transparent; padding: 5px 6px; border-radius: 5px;
+  font-size: 12.5px; font-weight: 600; color: var(--text-dim);
+}
+.settings .settings-tabs button:hover { filter: none; color: var(--text); }
+.settings .settings-tabs button.on { background: var(--chip-hover); color: var(--text); box-shadow: 0 1px 2px var(--shadow); }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 22px 6px; }
+.settings-body::-webkit-scrollbar { width: 6px; }
+.settings-body::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 3px; }
 .card { margin-bottom: 12px; padding: 14px 16px; border-radius: 8px; background: var(--chip); }
 .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
 .card-sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
@@ -130,6 +141,20 @@ section h2 {
 .var-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .var-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .var-area { resize: vertical; min-height: 48px; max-height: 140px; line-height: 1.45; }
+.backup-actions { display: flex; gap: 8px; }
+.backup-note { margin: 8px 0 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+.backup-confirm {
+  margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: var(--thumb-bg);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; line-height: 1.5;
+}
+.backup-confirm p { margin: 0; word-break: break-word; }
+.backup-msg { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; word-break: break-word; }
+.backup-msg.ok { color: #3fb950; }
+.backup-msg.warn { color: #d29922; }
+.backup-msg.error { color: #f85149; }
+:root[data-theme="light"] .backup-msg.ok { color: #1a7f37; }
+:root[data-theme="light"] .backup-msg.warn { color: #9a6700; }
+:root[data-theme="light"] .backup-msg.error { color: #c42b1c; }
 .settings button {
   font: inherit; font-size: 13px; color: var(--text); background: var(--chip-hover);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px; cursor: pointer;
@@ -177,7 +202,7 @@ input[type="checkbox"][role="switch"]:checked:hover::before { left: calc(100% - 
 input[type="checkbox"][role="switch"]:checked:active::before { left: calc(100% - 4px - 17px); }
 input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; }
-.settings footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 0 2px; }
+.settings footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 22px 14px; border-top: 1px solid var(--border); }
 .settings footer .msg { flex: 1; font-size: 12px; color: var(--text-dim); }
 .msg.ok { color: #3fb950 !important; } .msg.error { color: #f85149 !important; }
 
@@ -221,7 +246,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 /* 已釘選:星號一直顯示並用主題色 */
 .clip-btn.pin.on { opacity: 1; color: var(--accent); }
 .clip { padding-right: 60px; }
-.clip.is-image { padding-right: 34px; }
+.clip.is-image { padding-right: 86px; }
 .clip.is-pinned { padding-right: 86px; box-shadow: inset 2px 0 0 var(--accent); }
 .clip-img-wrap {
   display: flex; align-items: center; justify-content: center;

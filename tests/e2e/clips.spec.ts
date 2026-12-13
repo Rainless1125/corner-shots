@@ -149,11 +149,11 @@ test("釘選個人自訂變數:即時帶入設定值預覽,未填寫的變數提
   await expect(page.locator(".pin-preview")).toContainText("王小明 / 0912-345-678 / 統編 12345678");
   await expect(page.locator(".pin-preview-warn")).toHaveCount(0);
 
-  // 插入尚未在設定填寫的變數會出現「前往設定」提示
+  // 插入尚未在設定填寫的變數會出現「前往設定」提示並直達釘選變數頁籤
   await page.getByRole("button", { name: "{{MyEmail}}", exact: true }).click();
   await expect(page.locator(".pin-preview-warn")).toContainText("{{MyEmail}} 尚未填寫");
   await page.getByRole("button", { name: "前往設定" }).click();
-  expect(await app.calls(/open_settings/)).toEqual(["open_settings"]);
+  expect(await app.calls(/open_settings/)).toEqual(['open_settings {"tab":"vars"}']);
 
   await page.getByRole("button", { name: "新增", exact: true }).click();
   await expect(page.locator(".clip-badge")).toHaveText(["動態"]);
@@ -175,5 +175,51 @@ test("釘選插入變數:游標停在文字中間插入後立即續打不會錯�
   await page.keyboard.type(" / ");
   await page.getByRole("button", { name: "{{MyPhone}}", exact: true }).click();
   await expect(textarea).toHaveValue("收件人：{{MyName}} / {{MyPhone}}結束");
+});
+
+test("剪貼簿圖片另存:可快速存到截圖資料夾,也可透過右鍵另存到自選路徑且對話框期間維持 hold", async ({ app, page }) => {
+  await app.open({
+    tab: "clips",
+    clips: [{ id: 101, kind: "image", text: "", width: 1280, height: 720, copiedMs: now() }],
+    saveDialogResult: "D:\\exports\\custom.png",
+  });
+  await app.show("leave");
+
+  const imgCard = page.locator(".clip.is-image");
+  await imgCard.hover();
+  await imgCard.getByRole("button", { name: "存到截圖資料夾" }).click();
+  await expect(page.locator(".toast")).toContainText("已存到截圖資料夾：clip_20261213_120000.png");
+  expect(await app.calls(/save_clip_image_to_screenshots/)).toEqual(['save_clip_image_to_screenshots {"id":101}']);
+
+  // 右鍵選單 → 另存圖片…
+  await imgCard.click({ button: "right" });
+  await page.locator(".ctx-menu").getByRole("menuitem", { name: "另存圖片…" }).click();
+  await expect(page.locator(".toast")).toContainText("已另存圖片：custom.png");
+
+  const calls = await app.calls(/set_popup_hold|plugin:dialog\|save|save_clip_image_as/);
+  const holdOn = calls.indexOf('set_popup_hold {"hold":true}');
+  const dialog = calls.findIndex((c) => c.startsWith("plugin:dialog|save"));
+  const saveAs = calls.indexOf('save_clip_image_as {"id":101,"path":"D:\\\\exports\\\\custom.png"}');
+  const holdOff = calls.lastIndexOf('set_popup_hold {"hold":false}');
+  expect(holdOn).toBeGreaterThanOrEqual(0);
+  expect(dialog).toBeGreaterThan(holdOn);
+  expect(saveAs).toBeGreaterThan(dialog);
+  expect(holdOff).toBeGreaterThan(saveAs);
+});
+
+test("剪貼簿圖片另存:在對話框按取消不會寫檔且會正確釋放 hold", async ({ app, page }) => {
+  await app.open({
+    tab: "clips",
+    clips: [{ id: 102, kind: "image", text: "", width: 640, height: 480, copiedMs: now() }],
+    saveDialogResult: null,
+  });
+  await app.show("leave");
+  const imgCard = page.locator(".clip.is-image");
+  await imgCard.hover();
+  await imgCard.getByRole("button", { name: "另存圖片" }).click();
+
+  expect(await app.calls(/save_clip_image_as/)).toEqual([]);
+  const holdCalls = await app.calls(/set_popup_hold/);
+  expect(holdCalls.at(-1)).toBe('set_popup_hold {"hold":false}');
 });
 
