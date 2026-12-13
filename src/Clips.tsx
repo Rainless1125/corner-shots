@@ -57,6 +57,7 @@ interface ItemProps {
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   onEdit?: (e: ClipEntry) => void;
+  onAnnotate?: (e: ClipEntry) => void;
   onSaveToShots?: (e: ClipEntry) => void;
   onSaveAs?: (e: ClipEntry) => void;
   onMenu?: (e: ClipEntry, x: number, y: number) => void;
@@ -118,7 +119,7 @@ function SaveAsIcon() {
 type Feedback = "idle" | "copied" | "error";
 
 function ClipItem({
-  entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, onSaveToShots, onSaveAs, onMenu, sort,
+  entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, onAnnotate, onSaveToShots, onSaveAs, onMenu, sort,
 }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
@@ -170,6 +171,12 @@ function ClipItem({
     onEdit?.(entry);
   };
 
+  const annotate = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHover();
+    onAnnotate?.(entry);
+  };
+
   const quickSave = (e: React.MouseEvent) => {
     e.stopPropagation();
     cancelHover();
@@ -188,7 +195,7 @@ function ClipItem({
       className={`clip ${pinned ? "is-pinned" : ""} ${image ? "is-image" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title={image ? "點擊複製圖片 · 右鍵可存成圖片檔" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
+      title={image ? "點擊複製圖片 · 右鍵可標註美化或另存" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
       onClick={copy}
       onContextMenu={(e) => {
         if (image && onMenu) {
@@ -221,6 +228,11 @@ function ClipItem({
       </div>
       <div className="feedback">{feedback === "copied" ? (image ? "已複製圖片" : "已複製") : feedback === "error" ? "複製失敗" : ""}</div>
       <div className="clip-actions">
+        {image && onAnnotate && (
+          <button className="clip-btn annotate" title="標註與美化…" aria-label="標註與美化" onClick={annotate}>
+            <Pencil />
+          </button>
+        )}
         {image && onSaveToShots && (
           <button className="clip-btn save-shot" title="快速保存到截圖資料夾" aria-label="存到截圖資料夾" onClick={quickSave}>
             <SaveToShotsIcon />
@@ -397,6 +409,10 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     }
   };
 
+  const openEditor = (entry: ClipEntry) => {
+    invoke("open_image_editor", { source: "clip", id: String(entry.id) }).catch((e) => onToast(String(e)));
+  };
+
   const imageMenuItems = (entry: ClipEntry): MenuItem[] => [
     {
       label: "複製圖片",
@@ -409,6 +425,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
           .catch((e) => onToast(String(e)));
       },
     },
+    { label: "標註與美化…", separatorBefore: true, onSelect: () => openEditor(entry) },
     { label: "快速存到截圖資料夾", separatorBefore: true, onSelect: () => { void saveToShots(entry); } },
     { label: "另存圖片…", onSelect: () => { void saveAs(entry); } },
     {
@@ -422,6 +439,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     <ClipItem
       key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onAutoHide={onAutoHide} onHover={onHover} onToast={onToast}
       onEdit={mode === "pins" ? (e) => openForm({ mode: "edit", id: e.id }, e.text) : undefined}
+      onAnnotate={mode === "history" ? openEditor : undefined}
       onSaveToShots={mode === "history" ? saveToShots : undefined}
       onSaveAs={mode === "history" ? saveAs : undefined}
       onMenu={mode === "history" ? (entry, x, y) => setMenu({ entry, x, y }) : undefined}
