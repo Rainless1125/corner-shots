@@ -631,6 +631,8 @@ header .tabs button { flex: 1; }
 .ed-btn:hover:not(:disabled) { filter: brightness(1.12); }
 .ed-btn:disabled { opacity: 0.42; cursor: default; }
 .ed-btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.ed-btn.danger { color: #f85149; }
+:root[data-theme="light"] .ed-btn.danger { color: #c42b1c; }
 
 .ed-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .ed-stage {

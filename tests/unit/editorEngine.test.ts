@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import {
   BEAUTIFY_PRESETS,
   computeFrameLayout,
+  hitTestAnnotation,
+  hitTestHandle,
   isMeaningfulAnnotation,
   nextStepNumber,
   normalizeBox,
   pixelateRegion,
+  resizeAnnotation,
   snapLinePoint,
   snapRectEnd,
+  translateAnnotation,
   type Annotation,
 } from "../../src/lib/editorEngine.ts";
 
@@ -76,5 +80,43 @@ test("馬賽克區塊平均:將同區塊像素平均成單色,不可逆遮蔽原
   pixelateRegion(buf, 2, 2, 2);
   for (let i = 0; i < 4; i++) {
     assert.deepEqual(Array.from(buf.slice(i * 4, i * 4 + 4)), [100, 50, 100, 255]);
+  }
+});
+
+test("選取命中測試:框內的步驟圓點優先命中,點空白處可選中包住它的紅框,控制點獨立命中", () => {
+  const step: Annotation = { kind: "step", x: 100, y: 100, num: 1, color: "#EF4444", size: "md" };
+  const bigRect: Annotation = { kind: "rect", x: 40, y: 40, w: 200, h: 140, color: "#EF4444", size: "md" };
+  const arrow: Annotation = { kind: "arrow", x1: 300, y1: 50, x2: 400, y2: 50, color: "#3B82F6", size: "md" };
+  // 故意把紅框放在步驟編號上層,驗證空心紅框仍讓框內編號可被點選
+  const list: Annotation[] = [step, bigRect, arrow];
+
+  assert.equal(hitTestAnnotation(list, 100, 100, 1), 0); // 命中框內編號
+  assert.equal(hitTestAnnotation(list, 40, 100, 1), 1);  // 命中紅框左邊框
+  assert.equal(hitTestAnnotation(list, 180, 120, 1), 1); // 紅框內空白處(第二輪)命中紅框
+  assert.equal(hitTestAnnotation(list, 350, 52, 1), 2);  // 命中箭頭線段
+  assert.equal(hitTestAnnotation(list, 500, 500, 1), null);
+
+  assert.equal(hitTestHandle(bigRect, 40, 40, 1), "nw");
+  assert.equal(hitTestHandle(bigRect, 240, 180, 1), "se");
+  assert.equal(hitTestHandle(arrow, 300, 50, 1), "start");
+  assert.equal(hitTestHandle(arrow, 400, 50, 1), "end");
+});
+
+test("移動與縮放標註:限制在原圖範圍內並支援箭頭端點拖曳", () => {
+  const rect: Annotation = { kind: "rect", x: 100, y: 100, w: 80, h: 60, color: "#EF4444", size: "md" };
+  const moved = translateAnnotation(rect, 500, -200, 400, 300, 1);
+  assert.deepEqual(moved, { ...rect, x: 320, y: 0 });
+
+  const resized = resizeAnnotation(rect, "se", 260, 220, 400, 300, false);
+  assert.deepEqual(resized, { ...rect, x: 100, y: 100, w: 160, h: 120 });
+
+  const arrow: Annotation = { kind: "arrow", x1: 50, y1: 50, x2: 150, y2: 50, color: "#EF4444", size: "md" };
+  const movedArrow = translateAnnotation(arrow, 300, 20, 400, 300, 1);
+  assert.deepEqual(movedArrow, { ...arrow, x1: 300, y1: 70, x2: 400, y2: 70 });
+
+  const resizedArrow = resizeAnnotation(arrow, "end", 150, 145, 400, 300, true);
+  assert.equal(resizedArrow.kind, "arrow");
+  if (resizedArrow.kind === "arrow") {
+    assert.ok(Math.abs((resizedArrow.x2 - 50) - (resizedArrow.y2 - 50)) < 0.01);
   }
 });

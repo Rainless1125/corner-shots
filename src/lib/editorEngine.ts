@@ -3,10 +3,11 @@
  * 所有座標皆儲存在「原圖像素空間」，確保切換外框、圓角、留白或背景時標註完全不會位移。
  */
 
-export type ToolId = "rect" | "arrow" | "mosaic" | "step" | "highlight" | "text";
+export type ToolId = "select" | "rect" | "arrow" | "mosaic" | "step" | "highlight" | "text";
 export type StrokeSize = "sm" | "md" | "lg";
 export type BgStyle = "transparent" | "white" | "soft-gray" | "slate-blue" | "warm-sunset" | "midnight";
 export type PresetId = "none" | "white-card" | "float-alpha" | "biz-blue" | "dark-card" | "custom";
+export type HandleId = "nw" | "ne" | "sw" | "se" | "start" | "end";
 
 export interface BeautifyConfig {
   preset: PresetId;
@@ -28,6 +29,19 @@ export type Annotation =
   | { kind: "highlight"; x: number; y: number; w: number; h: number; color: string }
   | { kind: "step"; x: number; y: number; num: number; color: string; size: StrokeSize }
   | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize };
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface HandlePoint {
+  id: HandleId;
+  x: number;
+  y: number;
+}
 
 export interface FrameLayout {
   outW: number;
@@ -143,14 +157,7 @@ export function snapRectEnd(x1: number, y1: number, x2: number, y2: number, shif
 }
 
 /** 將任意拖曳起訖點正規化並裁切到圖片範圍內 */
-export function normalizeBox(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  imgW: number,
-  imgH: number,
-): { x: number; y: number; w: number; h: number } {
+export function normalizeBox(x1: number, y1: number, x2: number, y2: number, imgW: number, imgH: number): Box {
   const ax = clamp(Math.min(x1, x2), 0, imgW);
   const ay = clamp(Math.min(y1, y2), 0, imgH);
   const bx = clamp(Math.max(x1, x2), 0, imgW);
@@ -182,6 +189,282 @@ export function nextStepNumber(annotations: readonly Annotation[]): number {
     if (a.kind === "step" && a.num > max) max = a.num;
   }
   return max + 1;
+}
+
+function strokePx(size: StrokeSize, scale: number): number {
+  const base = size === "sm" ? 3 : size === "md" ? 5 : 8;
+  return Math.max(2, base * scale);
+}
+
+function mosaicBlockPx(size: StrokeSize, scale: number): number {
+  const base = size === "sm" ? 9 : size === "md" ? 15 : 22;
+  return Math.max(4, Math.round(base * scale));
+}
+
+function stepRadiusPx(size: StrokeSize, scale: number): number {
+  return (size === "sm" ? 13 : size === "md" ? 17 : 22) * scale;
+}
+
+function textFontPx(size: StrokeSize, scale: number): number {
+  return Math.round((size === "sm" ? 18 : size === "md" ? 24 : 32) * scale);
+}
+
+function estimateLineWidth(line: string, fontPx: number): number {
+  let w = 0;
+  for (const ch of line) {
+    w += ch.charCodeAt(0) > 0xff ? fontPx : fontPx * 0.6;
+  }
+  return w;
+}
+
+function measureTextBox(
+  a: Extract<Annotation, { kind: "text" }>,
+  scale: number,
+  ctx?: CanvasRenderingContext2D | null,
+): { boxW: number; boxH: number; fontPx: number; padX: number; padY: number; lineH: number; lines: string[] } {
+  const fontPx = textFontPx(a.size, scale);
+  const padX = Math.round(fontPx * 0.48);
+  const padY = Math.round(fontPx * 0.28);
+  const lineH = Math.round(fontPx * 1.32);
+  const lines = (a.text.trim() || " ").split("\n");
+  let maxW = 0;
+  if (ctx) {
+    ctx.save();
+    ctx.font = `700 ${fontPx}px "Segoe UI", "Microsoft JhengHei UI", sans-serif`;
+    for (const line of lines) maxW = Math.max(maxW, ctx.measureText(line).width);
+    ctx.restore();
+  } else {
+    for (const line of lines) maxW = Math.max(maxW, estimateLineWidth(line, fontPx));
+  }
+  return {
+    boxW: Math.max(24, Math.ceil(maxW) + padX * 2),
+    boxH: lines.length * lineH + padY * 2,
+    fontPx,
+    padX,
+    padY,
+    lineH,
+    lines,
+  };
+}
+
+/** 計算標註在原圖像素空間的包圍框(供選取框、點擊判定與移動限制使用) */
+export function annotationBounds(a: Annotation, scale: number, ctx?: CanvasRenderingContext2D | null): Box {
+  switch (a.kind) {
+    case "rect":
+    case "mosaic":
+    case "highlight":
+      return { x: a.x, y: a.y, w: a.w, h: a.h };
+    case "arrow": {
+      const x = Math.min(a.x1, a.x2);
+      const y = Math.min(a.y1, a.y2);
+      return { x, y, w: Math.abs(a.x2 - a.x1), h: Math.abs(a.y2 - a.y1) };
+    }
+    case "step": {
+      const r = stepRadiusPx(a.size, scale);
+      return { x: a.x - r, y: a.y - r, w: r * 2, h: r * 2 };
+    }
+    case "text": {
+      const m = measureTextBox(a, scale, ctx);
+      return { x: a.x, y: a.y, w: m.boxW, h: m.boxH };
+    }
+  }
+}
+
+/** 取得選中標註可拖曳調整的控制點(方框/馬賽克/螢光為四角、箭頭為頭尾兩端) */
+export function annotationHandles(a: Annotation): HandlePoint[] {
+  switch (a.kind) {
+    case "rect":
+    case "mosaic":
+    case "highlight":
+      return [
+        { id: "nw", x: a.x, y: a.y },
+        { id: "ne", x: a.x + a.w, y: a.y },
+        { id: "sw", x: a.x, y: a.y + a.h },
+        { id: "se", x: a.x + a.w, y: a.y + a.h },
+      ];
+    case "arrow":
+      return [
+        { id: "start", x: a.x1, y: a.y1 },
+        { id: "end", x: a.x2, y: a.y2 },
+      ];
+    case "step":
+    case "text":
+      return [];
+  }
+}
+
+/** 檢查滑鼠是否點在已選中標註的控制點上 */
+export function hitTestHandle(a: Annotation, px: number, py: number, scale: number): HandleId | null {
+  const tol = Math.max(10, 11 * scale);
+  let best: HandleId | null = null;
+  let bestDist = tol;
+  for (const h of annotationHandles(a)) {
+    const d = Math.hypot(px - h.x, py - h.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = h.id;
+    }
+  }
+  return best;
+}
+
+function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function hitsBorder(px: number, py: number, b: Box, tol: number): boolean {
+  const inOuter = px >= b.x - tol && px <= b.x + b.w + tol && py >= b.y - tol && py <= b.y + b.h + tol;
+  if (!inOuter) return false;
+  const inInner = px > b.x + tol && px < b.x + b.w - tol && py > b.y + tol && py < b.y + b.h - tol;
+  return !inInner;
+}
+
+/**
+ * 命中測試:回傳滑鼠點中的標註索引(由上層往下層找)。
+ * 第一輪優先比對實心物件與空心方框邊緣(避免大紅框遮住框內的編號或文字),
+ * 若第一輪皆未命中,第二輪才允許點空心方框內部方便直接拖移。
+ */
+export function hitTestAnnotation(
+  annotations: readonly Annotation[],
+  px: number,
+  py: number,
+  scale: number,
+  ctx?: CanvasRenderingContext2D | null,
+): number | null {
+  for (let i = annotations.length - 1; i >= 0; i--) {
+    const a = annotations[i];
+    switch (a.kind) {
+      case "step":
+        if (Math.hypot(px - a.x, py - a.y) <= stepRadiusPx(a.size, scale) + 6 * scale) return i;
+        break;
+      case "text": {
+        const b = annotationBounds(a, scale, ctx);
+        const pad = 4 * scale;
+        if (px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad) return i;
+        break;
+      }
+      case "arrow": {
+        const tol = Math.max(10 * scale, strokePx(a.size, scale) * 1.9);
+        if (pointToSegmentDist(px, py, a.x1, a.y1, a.x2, a.y2) <= tol) return i;
+        break;
+      }
+      case "mosaic":
+      case "highlight": {
+        const pad = 4 * scale;
+        if (px >= a.x - pad && px <= a.x + a.w + pad && py >= a.y - pad && py <= a.y + a.h + pad) return i;
+        break;
+      }
+      case "rect": {
+        const tol = Math.max(10 * scale, strokePx(a.size, scale) * 1.6);
+        if (hitsBorder(px, py, a, tol)) return i;
+        break;
+      }
+    }
+  }
+  // 第二輪:若沒點到任何其他標註,點在紅框內部也視為選中該紅框
+  for (let i = annotations.length - 1; i >= 0; i--) {
+    const a = annotations[i];
+    if (a.kind === "rect" && px >= a.x && px <= a.x + a.w && py >= a.y && py <= a.y + a.h) {
+      return i;
+    }
+  }
+  return null;
+}
+
+/** 移動標註位置並限制在原圖範圍內(維持原本尺寸與箭頭方向) */
+export function translateAnnotation(
+  a: Annotation,
+  dx: number,
+  dy: number,
+  imgW: number,
+  imgH: number,
+  scale: number,
+  ctx?: CanvasRenderingContext2D | null,
+): Annotation {
+  switch (a.kind) {
+    case "rect":
+    case "mosaic":
+    case "highlight": {
+      const nx = clamp(a.x + dx, 0, Math.max(0, imgW - a.w));
+      const ny = clamp(a.y + dy, 0, Math.max(0, imgH - a.h));
+      return { ...a, x: nx, y: ny };
+    }
+    case "arrow": {
+      const minX = Math.min(a.x1, a.x2);
+      const maxX = Math.max(a.x1, a.x2);
+      const minY = Math.min(a.y1, a.y2);
+      const maxY = Math.max(a.y1, a.y2);
+      const cdx = clamp(dx, -minX, imgW - maxX);
+      const cdy = clamp(dy, -minY, imgH - maxY);
+      return { ...a, x1: a.x1 + cdx, y1: a.y1 + cdy, x2: a.x2 + cdx, y2: a.y2 + cdy };
+    }
+    case "step": {
+      const r = stepRadiusPx(a.size, scale);
+      return {
+        ...a,
+        x: clamp(a.x + dx, Math.min(r, imgW / 2), Math.max(imgW - r, imgW / 2)),
+        y: clamp(a.y + dy, Math.min(r, imgH / 2), Math.max(imgH - r, imgH / 2)),
+      };
+    }
+    case "text": {
+      const b = annotationBounds(a, scale, ctx);
+      return {
+        ...a,
+        x: clamp(a.x + dx, 0, Math.max(0, imgW - Math.min(b.w, imgW))),
+        y: clamp(a.y + dy, 0, Math.max(0, imgH - Math.min(b.h, imgH))),
+      };
+    }
+  }
+}
+
+/** 拖曳控制點調整方框大小或箭頭起訖點 */
+export function resizeAnnotation(
+  a: Annotation,
+  handle: HandleId,
+  px: number,
+  py: number,
+  imgW: number,
+  imgH: number,
+  shift: boolean,
+): Annotation {
+  const cx = clamp(px, 0, imgW);
+  const cy = clamp(py, 0, imgH);
+  if (a.kind === "arrow") {
+    if (handle === "start") {
+      const end = snapLinePoint(a.x2, a.y2, cx, cy, shift);
+      return { ...a, x1: clamp(end.x, 0, imgW), y1: clamp(end.y, 0, imgH) };
+    }
+    if (handle === "end") {
+      const end = snapLinePoint(a.x1, a.y1, cx, cy, shift);
+      return { ...a, x2: clamp(end.x, 0, imgW), y2: clamp(end.y, 0, imgH) };
+    }
+    return a;
+  }
+  if (a.kind === "rect" || a.kind === "mosaic" || a.kind === "highlight") {
+    const left = a.x;
+    const top = a.y;
+    const right = a.x + a.w;
+    const bottom = a.y + a.h;
+    const anchor =
+      handle === "nw" ? { x: right, y: bottom }
+      : handle === "ne" ? { x: left, y: bottom }
+      : handle === "sw" ? { x: right, y: top }
+      : { x: left, y: top };
+    const target = a.kind === "rect" ? snapRectEnd(anchor.x, anchor.y, cx, cy, shift) : { x: cx, y: cy };
+    const box = normalizeBox(anchor.x, anchor.y, target.x, target.y, imgW, imgH);
+    const minSide = 8;
+    const w = Math.max(minSide, box.w);
+    const h = Math.max(minSide, box.h);
+    const x = Math.min(box.x, Math.max(0, imgW - w));
+    const y = Math.min(box.y, Math.max(0, imgH - h));
+    return { ...a, x, y, w, h };
+  }
+  return a;
 }
 
 /** 純 RGBA 陣列區塊平均馬賽克(直接修改傳入的 ImageData 緩衝區,不可逆像素遮罩) */
@@ -229,16 +512,6 @@ export function pixelateRegion(
       }
     }
   }
-}
-
-function strokePx(size: StrokeSize, scale: number): number {
-  const base = size === "sm" ? 3 : size === "md" ? 5 : 8;
-  return Math.max(2, base * scale);
-}
-
-function mosaicBlockPx(size: StrokeSize, scale: number): number {
-  const base = size === "sm" ? 9 : size === "md" ? 15 : 22;
-  return Math.max(4, Math.round(base * scale));
 }
 
 function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -317,7 +590,7 @@ function drawArrow(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kind:
 }
 
 function drawStepBadge(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kind: "step" }>, scale: number) {
-  const r = (a.size === "sm" ? 13 : a.size === "md" ? 17 : 22) * scale;
+  const r = stepRadiusPx(a.size, scale);
   const label = String(a.num);
   const fontPx = Math.round(r * (label.length >= 2 ? 0.98 : 1.15));
 
@@ -346,18 +619,10 @@ function drawStepBadge(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { k
 function drawTextTag(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kind: "text" }>, scale: number) {
   const text = a.text.trim();
   if (!text) return;
-  const fontPx = Math.round((a.size === "sm" ? 18 : a.size === "md" ? 24 : 32) * scale);
-  const padX = Math.round(fontPx * 0.48);
-  const padY = Math.round(fontPx * 0.28);
+  const { boxW, boxH, fontPx, padX, padY, lineH, lines } = measureTextBox(a, scale, ctx);
 
   ctx.save();
   ctx.font = `700 ${fontPx}px "Segoe UI", "Microsoft JhengHei UI", sans-serif`;
-  const lines = text.split("\n");
-  const lineH = Math.round(fontPx * 1.32);
-  const maxW = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
-  const boxW = Math.ceil(maxW) + padX * 2;
-  const boxH = lines.length * lineH + padY * 2;
-
   ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
   ctx.shadowBlur = 8 * scale;
   ctx.shadowOffsetY = 2 * scale;
@@ -375,9 +640,49 @@ function drawTextTag(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kin
   ctx.restore();
 }
 
+function drawSelectionOverlay(
+  ctx: CanvasRenderingContext2D,
+  a: Annotation,
+  layout: FrameLayout,
+  measureCtx: CanvasRenderingContext2D,
+) {
+  const ox = layout.imgX;
+  const oy = layout.imgY;
+  const s = layout.scale;
+
+  ctx.save();
+  ctx.strokeStyle = "#38BDF8";
+  ctx.lineWidth = Math.max(1.5, 1.8 * s);
+  ctx.setLineDash([5 * s, 4 * s]);
+
+  if (a.kind === "arrow") {
+    ctx.beginPath();
+    ctx.moveTo(ox + a.x1, oy + a.y1);
+    ctx.lineTo(ox + a.x2, oy + a.y2);
+    ctx.stroke();
+  } else {
+    const b = annotationBounds(a, s, measureCtx);
+    const pad = a.kind === "step" || a.kind === "text" ? 4 * s : 0;
+    ctx.strokeRect(ox + b.x - pad, oy + b.y - pad, b.w + pad * 2, b.h + pad * 2);
+  }
+
+  ctx.setLineDash([]);
+  const hr = Math.max(5, 5.5 * s);
+  for (const h of annotationHandles(a)) {
+    ctx.beginPath();
+    ctx.arc(ox + h.x, oy + h.y, hr, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.8, 2 * s);
+    ctx.strokeStyle = "#0284C7";
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
  * 將原圖、全部標註(含拖曳中的草稿)與簡報外框合成到 `outCanvas`。
- * `workCanvas` 為可重複使用的原圖大小緩衝畫布,避免拖曳期間反覆配置大塊記憶體。
+ * `selectedIndex` 僅在編輯預覽時繪製選取框與控制點;匯出複製/存檔時務必傳 `null` 以免把選取框印進成品。
  */
 export function renderComposition(
   outCanvas: HTMLCanvasElement,
@@ -388,6 +693,7 @@ export function renderComposition(
   annotations: readonly Annotation[],
   draft: Annotation | null,
   cfg: BeautifyConfig,
+  selectedIndex: number | null = null,
 ): FrameLayout {
   const layout = computeFrameLayout(imgW, imgH, cfg);
   if (workCanvas.width !== imgW || workCanvas.height !== imgH) {
@@ -463,7 +769,6 @@ export function renderComposition(
     octx.shadowBlur = layout.shadowPx * 1.4;
     octx.shadowOffsetX = 0;
     octx.shadowOffsetY = Math.round(layout.shadowPx * 0.42);
-    // 用不透明圓角底色投出完整投影,接著圖片會蓋掉這個區域
     octx.fillStyle = cfg.bg === "midnight" ? "#0f172a" : "#ffffff";
     traceRoundedRect(octx, layout.imgX, layout.imgY, imgW, imgH, layout.radiusPx);
     octx.fill();
@@ -492,6 +797,11 @@ export function renderComposition(
     );
     octx.stroke();
     octx.restore();
+  }
+
+  // 第三層(僅預覽用):繪製選中物件的虛線選取框與控制點
+  if (selectedIndex !== null && selectedIndex >= 0 && selectedIndex < annotations.length) {
+    drawSelectionOverlay(octx, annotations[selectedIndex], layout, wctx);
   }
 
   return layout;

@@ -9,15 +9,20 @@ import {
   DEFAULT_BEAUTIFY,
   EDITOR_COLORS,
   computeFrameLayout,
+  hitTestAnnotation,
+  hitTestHandle,
   isMeaningfulAnnotation,
   nextStepNumber,
   normalizeBox,
   renderComposition,
+  resizeAnnotation,
   snapLinePoint,
   snapRectEnd,
+  translateAnnotation,
   type Annotation,
   type BeautifyConfig,
   type BgStyle,
+  type HandleId,
   type StrokeSize,
   type ToolId,
 } from "./lib/editorEngine";
@@ -30,6 +35,8 @@ interface EditorImageInfo {
 }
 
 interface TextDraft {
+  /** null 表示新增文字標籤;數字表示編輯既有文字標註的索引 */
+  editIndex: number | null;
   imgX: number;
   imgY: number;
   leftPct: number;
@@ -37,6 +44,18 @@ interface TextDraft {
   value: string;
 }
 
+interface HistoryState {
+  past: Annotation[][];
+  present: Annotation[];
+  future: Annotation[][];
+}
+
+type TransformOp =
+  | { kind: "move"; index: number; startX: number; startY: number; origin: Annotation; before: Annotation[]; changed: boolean }
+  | { kind: "resize"; index: number; handle: HandleId; origin: Annotation; before: Annotation[]; changed: boolean };
+
+const MAX_HISTORY = 60;
+const EMPTY_HISTORY: HistoryState = { past: [], present: [], future: [] };
 const BEAUTIFY_KEY = "corner-shots.editor.beautify";
 
 function loadBeautify(): BeautifyConfig {
@@ -67,7 +86,18 @@ function defaultEditedName(): string {
   return `edit_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
 }
 
+function cursorForHandle(handle: HandleId): string {
+  if (handle === "nw" || handle === "se") return "nwse-resize";
+  if (handle === "ne" || handle === "sw") return "nesw-resize";
+  return "grab";
+}
+
+function sameAnnotation(a: Annotation, b: Annotation): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
+  { id: "select", label: "選取", key: "V", hint: "選取並拖曳移動、縮放、改色或刪除單一標註；雙擊文字可修改" },
   { id: "rect", label: "框選", key: "1", hint: "畫重點方框 (按住 Shift 畫正方形)" },
   { id: "arrow", label: "箭頭", key: "2", hint: "畫指向箭頭 (按住 Shift 鎖定 45°)" },
   { id: "mosaic", label: "馬賽克", key: "3", hint: "框選遮蔽敏感資訊" },
@@ -85,6 +115,12 @@ const SIZES: { id: StrokeSize; label: string }[] = [
 function ToolIcon({ id }: { id: ToolId }) {
   const p = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
   switch (id) {
+    case "select":
+      return (
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <path d="M3.5 2.5L12.5 8l-4 .9-1.7 4.1z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+        </svg>
+      );
     case "rect":
       return <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.6" {...p} /></svg>;
     case "arrow":
@@ -132,10 +168,11 @@ export default function Editor() {
   const [size, setSize] = useState<StrokeSize>("md");
   const [beautify, setBeautify] = useState<BeautifyConfig>(loadBeautify);
 
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [redoStack, setRedoStack] = useState<Annotation[]>([]);
+  const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
+  const [selectCursor, setSelectCursor] = useState<string>("default");
 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -143,8 +180,11 @@ export default function Editor() {
   const outCanvasRef = useRef<HTMLCanvasElement>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const transformRef = useRef<TransformOp | null>(null);
   const textInputRef = useRef<HTMLTextAreaElement>(null);
   const statusTimerRef = useRef<number>();
+
+  const annotations = history.present;
 
   const flashStatus = useCallback((kind: "ok" | "error", text: string) => {
     setStatus({ kind, text });
@@ -177,8 +217,8 @@ export default function Editor() {
   // 載入原圖資訊與監聽切換新圖事件
   const acceptNewImage = useCallback((next: EditorImageInfo | null) => {
     setInfo(next);
-    setAnnotations([]);
-    setRedoStack([]);
+    setHistory(EMPTY_HISTORY);
+    setSelectedIdx(null);
     setDraft(null);
     setTextDraft(null);
     setLoadError(null);
@@ -215,18 +255,30 @@ export default function Editor() {
   const layout = useMemo(() => computeFrameLayout(imgW, imgH, beautify), [imgW, imgH, beautify]);
   const nextStep = useMemo(() => nextStepNumber(annotations), [annotations]);
 
-  // 每次標註、拖曳草稿或簡報美化參數變動時即時重繪畫布
+  const validSelected = selectedIdx !== null && selectedIdx >= 0 && selectedIdx < annotations.length ? selectedIdx : null;
+  const selectedItem = validSelected !== null ? annotations[validSelected] : null;
+
+  // 每次標註、選取狀態、拖曳草稿或簡報美化參數變動時即時重繪畫布
   useEffect(() => {
     const out = outCanvasRef.current;
     if (!out || !loadedImg) return;
     if (!workCanvasRef.current) workCanvasRef.current = document.createElement("canvas");
-    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, annotations, draft, beautify);
-  }, [loadedImg, imgW, imgH, annotations, draft, beautify]);
+    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, annotations, draft, beautify, validSelected);
+  }, [loadedImg, imgW, imgH, annotations, draft, beautify, validSelected]);
 
   const textOpen = textDraft !== null;
   useLayoutEffect(() => {
     if (textOpen) textInputRef.current?.focus();
   }, [textOpen]);
+
+  // 推入一筆新的歷史快照(供復原/重做)
+  const commitHistory = useCallback((nextPresent: Annotation[]) => {
+    setHistory((h) => ({
+      past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+      present: nextPresent,
+      future: [],
+    }));
+  }, []);
 
   const updateBeautify = (next: BeautifyConfig) => {
     setBeautify(next);
@@ -246,53 +298,123 @@ export default function Editor() {
     updateBeautify(next);
   };
 
+  const syncToolbarTo = (a: Annotation) => {
+    if ("color" in a) setColor(a.color);
+    if ("size" in a) setSize(a.size);
+  };
+
+  const selectTool = useCallback((next: ToolId) => {
+    setTool(next);
+    if (next !== "select") setSelectedIdx(null);
+    if (next === "highlight") {
+      setColor((c) => (c === "#18181B" ? "#FACC15" : c));
+    }
+  }, []);
+
+  const chooseColor = (hex: string) => {
+    setColor(hex);
+    if (validSelected !== null) {
+      const cur = annotations[validSelected];
+      if ("color" in cur && cur.color !== hex) {
+        const next = annotations.map((a, i) => (i === validSelected ? { ...cur, color: hex } : a));
+        commitHistory(next);
+      }
+    }
+  };
+
+  const chooseSize = (s: StrokeSize) => {
+    setSize(s);
+    if (validSelected !== null) {
+      const cur = annotations[validSelected];
+      if ("size" in cur && cur.size !== s) {
+        const next = annotations.map((a, i) => (i === validSelected ? { ...cur, size: s } : a));
+        commitHistory(next);
+      }
+    }
+  };
+
   const commitAnnotation = useCallback((a: Annotation) => {
     if (!isMeaningfulAnnotation(a, layout.scale)) return;
-    setAnnotations((prev) => [...prev, a]);
-    setRedoStack([]);
+    setHistory((h) => ({
+      past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+      present: [...h.present, a],
+      future: [],
+    }));
   }, [layout.scale]);
 
   const commitTextDraft = useCallback((): Annotation[] => {
     if (!textDraft) return annotations;
     const trimmed = textDraft.value.trim();
+    const editIdx = textDraft.editIndex;
     setTextDraft(null);
+    if (editIdx !== null && editIdx >= 0 && editIdx < annotations.length) {
+      const cur = annotations[editIdx];
+      if (cur.kind !== "text") return annotations;
+      if (!trimmed) {
+        // 清空內容等同刪除這筆文字標籤
+        const next = annotations.filter((_, i) => i !== editIdx);
+        commitHistory(next);
+        setSelectedIdx(null);
+        return next;
+      }
+      if (trimmed === cur.text) return annotations;
+      const next = annotations.map((a, i) => (i === editIdx ? { ...cur, text: trimmed } : a));
+      commitHistory(next);
+      return next;
+    }
     if (!trimmed) return annotations;
     const item: Annotation = { kind: "text", x: textDraft.imgX, y: textDraft.imgY, text: trimmed, color, size };
     const next = [...annotations, item];
-    setAnnotations(next);
-    setRedoStack([]);
+    commitHistory(next);
     return next;
-  }, [textDraft, annotations, color, size]);
+  }, [textDraft, annotations, color, size, commitHistory]);
+
+  const deleteSelected = useCallback(() => {
+    if (validSelected === null) return;
+    const next = annotations.filter((_, i) => i !== validSelected);
+    commitHistory(next);
+    setSelectedIdx(null);
+  }, [validSelected, annotations, commitHistory]);
 
   const undo = useCallback(() => {
     setTextDraft(null);
-    setAnnotations((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [...r, last]);
-      return prev.slice(0, -1);
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const prev = h.past[h.past.length - 1];
+      setSelectedIdx((idx) => (idx !== null && idx < prev.length ? idx : null));
+      return {
+        past: h.past.slice(0, -1),
+        present: prev,
+        future: [h.present, ...h.future.slice(0, MAX_HISTORY - 1)],
+      };
     });
   }, []);
 
   const redo = useCallback(() => {
     setTextDraft(null);
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const top = prev[prev.length - 1];
-      setAnnotations((a) => [...a, top]);
-      return prev.slice(0, -1);
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      setSelectedIdx((idx) => (idx !== null && idx < next.length ? idx : null));
+      return {
+        past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+        present: next,
+        future: h.future.slice(1),
+      };
     });
   }, []);
 
   const clearAll = () => {
     setTextDraft(null);
     setDraft(null);
-    setAnnotations([]);
-    setRedoStack([]);
+    setSelectedIdx(null);
+    if (annotations.length > 0) commitHistory([]);
   };
 
+  const measureCtx = () => workCanvasRef.current?.getContext("2d") ?? null;
+
   // 將滑鼠座標換算回原圖像素座標(自動扣除簡報留白與 CSS 縮放)
-  const pointerToImage = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const pointerToImage = (e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = outCanvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     const outX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * canvas.width;
@@ -332,13 +454,54 @@ export default function Editor() {
     if (e.button !== 0 || !loadedImg) return;
     if (textDraft) commitTextDraft();
     const pt = pointerToImage(e);
+
+    if (tool === "select") {
+      // 1. 優先檢查目前選中物件的控制點(調整大小/箭頭端點)
+      if (validSelected !== null) {
+        const sel = annotations[validSelected];
+        const handle = hitTestHandle(sel, pt.x, pt.y, layout.scale);
+        if (handle) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          transformRef.current = {
+            kind: "resize",
+            index: validSelected,
+            handle,
+            origin: sel,
+            before: annotations,
+            changed: false,
+          };
+          return;
+        }
+      }
+      // 2. 檢查是否點中任一標註 → 選取並開始拖曳移動
+      const hit = hitTestAnnotation(annotations, pt.x, pt.y, layout.scale, measureCtx());
+      if (hit !== null) {
+        const target = annotations[hit];
+        setSelectedIdx(hit);
+        syncToolbarTo(target);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        transformRef.current = {
+          kind: "move",
+          index: hit,
+          startX: pt.x,
+          startY: pt.y,
+          origin: target,
+          before: annotations,
+          changed: false,
+        };
+      } else {
+        setSelectedIdx(null);
+      }
+      return;
+    }
+
     if (tool === "step") {
       commitAnnotation({ kind: "step", x: pt.x, y: pt.y, num: nextStep, color, size });
       return;
     }
     if (tool === "text") {
       e.preventDefault();
-      setTextDraft({ imgX: pt.x, imgY: pt.y, leftPct: pt.leftPct, topPct: pt.topPct, value: "" });
+      setTextDraft({ editIndex: null, imgX: pt.x, imgY: pt.y, leftPct: pt.leftPct, topPct: pt.topPct, value: "" });
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -347,13 +510,61 @@ export default function Editor() {
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const start = dragStartRef.current;
-    if (!start || !loadedImg) return;
+    if (!loadedImg) return;
     const pt = pointerToImage(e);
+
+    // 選取模式中正在拖曳移動或調整大小
+    const op = transformRef.current;
+    if (op) {
+      const updated =
+        op.kind === "move"
+          ? translateAnnotation(op.origin, pt.x - op.startX, pt.y - op.startY, imgW, imgH, layout.scale, measureCtx())
+          : resizeAnnotation(op.origin, op.handle, pt.x, pt.y, imgW, imgH, e.shiftKey);
+      if (!sameAnnotation(op.origin, updated)) op.changed = true;
+      setHistory((h) => ({
+        ...h,
+        present: op.before.map((item, i) => (i === op.index ? updated : item)),
+      }));
+      return;
+    }
+
+    // 選取模式懸停:動態顯示對應滑鼠游標
+    if (tool === "select") {
+      if (validSelected !== null) {
+        const handle = hitTestHandle(annotations[validSelected], pt.x, pt.y, layout.scale);
+        if (handle) {
+          setSelectCursor(cursorForHandle(handle));
+          return;
+        }
+      }
+      const hit = hitTestAnnotation(annotations, pt.x, pt.y, layout.scale, measureCtx());
+      setSelectCursor(hit !== null ? "move" : "default");
+      return;
+    }
+
+    const start = dragStartRef.current;
+    if (!start) return;
     setDraft(buildDragAnnotation(start.x, start.y, pt.x, pt.y, e.shiftKey));
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const op = transformRef.current;
+    if (op) {
+      transformRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      // 拖曳確實改變位置/大小才寫入一筆復原紀錄
+      if (op.changed) {
+        setHistory((h) => ({
+          past: [...h.past.slice(-(MAX_HISTORY - 1)), op.before],
+          present: h.present,
+          future: [],
+        }));
+      }
+      return;
+    }
+
     const start = dragStartRef.current;
     if (!start) return;
     dragStartRef.current = null;
@@ -366,15 +577,41 @@ export default function Editor() {
     if (final) commitAnnotation(final);
   };
 
+  // 選取模式下雙擊文字標籤 → 就地重新編輯文字
+  const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (tool !== "select" || !loadedImg) return;
+    const pt = pointerToImage(e);
+    const hit = hitTestAnnotation(annotations, pt.x, pt.y, layout.scale, measureCtx());
+    if (hit === null) return;
+    const item = annotations[hit];
+    if (item.kind !== "text") return;
+    setSelectedIdx(hit);
+    syncToolbarTo(item);
+    setTextDraft({
+      editIndex: hit,
+      imgX: item.x,
+      imgY: item.y,
+      leftPct: pt.leftPct,
+      topPct: pt.topPct,
+      value: item.text,
+    });
+  };
+
   const exportPngBase64 = useCallback((): string | null => {
     const out = outCanvasRef.current;
     if (!out || !loadedImg) return null;
     // 若使用者正輸入文字尚未按確定,匯出前自動納入
     const finalList = textDraft ? commitTextDraft() : annotations;
     if (!workCanvasRef.current) workCanvasRef.current = document.createElement("canvas");
-    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify);
-    return out.toDataURL("image/png");
-  }, [loadedImg, textDraft, commitTextDraft, annotations, imgW, imgH, beautify]);
+    // 匯出時 selectedIndex 一律傳 null,避免把藍色選取框印進成品
+    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify, null);
+    const url = out.toDataURL("image/png");
+    // 立即把畫布預覽上的選取框補繪回來
+    if (validSelected !== null && validSelected < finalList.length) {
+      renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify, validSelected);
+    }
+    return url;
+  }, [loadedImg, textDraft, commitTextDraft, annotations, imgW, imgH, beautify, validSelected]);
 
   const copyImage = useCallback(async () => {
     if (busy) return;
@@ -430,7 +667,7 @@ export default function Editor() {
     }
   }, [busy, exportPngBase64, flashStatus]);
 
-  // 快捷鍵:Ctrl+Z 復原、Ctrl+Y/Ctrl+Shift+Z 重做、Ctrl+C 複製、Ctrl+S 另存、1~6 切工具
+  // 快捷鍵:V/1~6 切工具、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -445,17 +682,37 @@ export default function Editor() {
         if (k === "s") { e.preventDefault(); void saveAs(); return; }
       }
       if (!mod && !e.altKey) {
-        const matched = TOOLS.find((t) => t.key === e.key);
-        if (matched) { setTool(matched.id); return; }
+        const upper = e.key.toUpperCase();
+        const matched = TOOLS.find((t) => t.key === upper);
+        if (matched) { selectTool(matched.id); return; }
+        if ((e.key === "Delete" || e.key === "Backspace") && validSelected !== null) {
+          e.preventDefault();
+          deleteSelected();
+          return;
+        }
+        if (validSelected !== null && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 2;
+          const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+          const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+          const cur = annotations[validSelected];
+          const moved = translateAnnotation(cur, dx, dy, imgW, imgH, layout.scale, measureCtx());
+          if (!sameAnnotation(cur, moved)) {
+            commitHistory(annotations.map((a, i) => (i === validSelected ? moved : a)));
+          }
+          return;
+        }
         if (e.key === "Escape") {
           dragStartRef.current = null;
+          transformRef.current = null;
           setDraft(null);
+          setSelectedIdx(null);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, copyImage, saveAs]);
+  }, [undo, redo, copyImage, saveAs, selectTool, validSelected, deleteSelected, annotations, imgW, imgH, layout.scale, commitHistory]);
 
   const activePresetDesc = BEAUTIFY_PRESETS.find((p) => p.id === beautify.preset)?.desc ?? "已自訂簡報外框參數";
 
@@ -470,10 +727,7 @@ export default function Editor() {
               className={`ed-tool ${tool === t.id ? "on" : ""}`}
               title={`${t.label} (${t.key}) — ${t.hint}`}
               aria-pressed={tool === t.id}
-              onClick={() => {
-                setTool(t.id);
-                if (t.id === "highlight" && color === "#18181B") setColor("#FACC15");
-              }}
+              onClick={() => selectTool(t.id)}
             >
               <ToolIcon id={t.id} />
               <span>{t.id === "step" ? `${t.label} #${nextStep}` : t.label}</span>
@@ -493,7 +747,7 @@ export default function Editor() {
               title={c.label}
               aria-label={c.label}
               aria-pressed={color === c.hex}
-              onClick={() => setColor(c.hex)}
+              onClick={() => chooseColor(c.hex)}
             />
           ))}
         </div>
@@ -506,7 +760,7 @@ export default function Editor() {
               role="radio"
               aria-checked={size === s.id}
               className={size === s.id ? "on" : ""}
-              onClick={() => setSize(s.id)}
+              onClick={() => chooseSize(s.id)}
             >
               {s.label}
             </button>
@@ -516,8 +770,11 @@ export default function Editor() {
         <div className="ed-spacer" />
 
         <div className="ed-group">
-          <button type="button" className="ed-btn" onClick={undo} disabled={annotations.length === 0} title="復原 (Ctrl+Z)">復原</button>
-          <button type="button" className="ed-btn" onClick={redo} disabled={redoStack.length === 0} title="重做 (Ctrl+Y)">重做</button>
+          {selectedItem && (
+            <button type="button" className="ed-btn danger" onClick={deleteSelected} title="刪除選中標註 (Delete)">刪除</button>
+          )}
+          <button type="button" className="ed-btn" onClick={undo} disabled={history.past.length === 0} title="復原 (Ctrl+Z)">復原</button>
+          <button type="button" className="ed-btn" onClick={redo} disabled={history.future.length === 0} title="重做 (Ctrl+Y)">重做</button>
           <button type="button" className="ed-btn" onClick={clearAll} disabled={annotations.length === 0 && !textDraft} title="清除全部標註">清除</button>
         </div>
       </header>
@@ -535,10 +792,12 @@ export default function Editor() {
               <canvas
                 ref={outCanvasRef}
                 className={`ed-canvas tool-${tool}`}
+                style={tool === "select" ? { cursor: selectCursor } : undefined}
                 onMouseDown={(e) => { if (tool === "text") e.preventDefault(); }}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
+                onDoubleClick={onDoubleClick}
               />
               {textDraft && (
                 <div className="ed-text-pop" style={{ left: `${textDraft.leftPct}%`, top: `${textDraft.topPct}%` }}>
@@ -645,6 +904,11 @@ export default function Editor() {
         <div className="ed-meta">
           {info && <span>{info.name} · 輸出 {layout.outW} × {layout.outH}</span>}
           {annotations.length > 0 && <span className="ed-count">已標註 {annotations.length} 處</span>}
+          {selectedItem && (
+            <span className="ed-sel-hint">
+              已選取(拖曳移動／調整大小 · Delete 刪除{selectedItem.kind === "text" ? " · 雙擊改字" : ""})
+            </span>
+          )}
           {status && <span className={`msg ${status.kind}`}>{status.text}</span>}
         </div>
         <div className="ed-actions">

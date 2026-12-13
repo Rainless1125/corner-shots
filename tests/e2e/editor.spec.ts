@@ -108,3 +108,60 @@ test("圖片標註視窗:收到切換新圖事件時重置舊標註並保留簡�
   await expect(page.locator(".ed-count")).toHaveCount(0);
   await expect(page.getByRole("radio", { name: "簡報白卡" })).toHaveAttribute("aria-checked", "true");
 });
+
+test("選取與移動工具(V):可選取拖曳移動、改色、雙擊修改文字並單獨刪除與復原", async ({ app, page }) => {
+  await page.setViewportSize({ width: 1040, height: 700 });
+  await app.open(
+    { editorImage: { rev: 1, name: "slide.png", width: 800, height: 500 } },
+    "/?view=editor",
+  );
+  const canvas = page.locator("canvas.ed-canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+
+  // 畫一個紅框(左上) + 放一個文字標籤(中間偏下)
+  await page.mouse.move(box.x + 50, box.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 170, box.y + 130);
+  await page.mouse.up();
+
+  await page.keyboard.press("6");
+  await page.mouse.click(box.x + 100, box.y + 220);
+  await page.locator(".ed-text-input").fill("舊標題");
+  await page.locator(".ed-text-input").press("Enter");
+  await expect(page.locator(".ed-count")).toHaveText("已標註 2 處");
+
+  // 按 V 切換到選取工具,點紅框拖曳往右移動 200px
+  await page.keyboard.press("v");
+  await expect(page.getByRole("button", { name: "選取" })).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.move(box.x + 100, box.y + 90);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 90);
+  await page.mouse.up();
+  await expect(page.locator(".ed-sel-hint")).toContainText("已選取");
+
+  // 選中時直接點「簡報藍」換色,再按 Delete 單獨刪掉紅框(文字仍保留)
+  await page.getByRole("button", { name: "簡報藍" }).click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".ed-count")).toHaveText("已標註 1 處");
+  await expect(page.locator(".ed-sel-hint")).toHaveCount(0);
+
+  // Ctrl+Z 復原刪除 → 紅框回來變 2 處
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".ed-count")).toHaveText("已標註 2 處");
+
+  // 雙擊文字標籤「舊標題」就地修改成「新標題」
+  await page.mouse.dblclick(box.x + 130, box.y + 235);
+  const editInput = page.locator(".ed-text-input");
+  await expect(editInput).toHaveValue("舊標題");
+  await editInput.fill("新標題");
+  await editInput.press("Enter");
+  await expect(page.locator(".ed-count")).toHaveText("已標註 2 處");
+
+  // 在原紅框已移走後的舊位置點空白 → 取消選取;在新位置點 → 命中移動後的紅框
+  await page.mouse.click(box.x + 70, box.y + 90);
+  await expect(page.locator(".ed-sel-hint")).toHaveCount(0);
+  await page.mouse.click(box.x + 300, box.y + 90);
+  await expect(page.locator(".ed-sel-hint")).toContainText("已選取");
+});
+
