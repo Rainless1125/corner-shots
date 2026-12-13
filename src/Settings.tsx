@@ -32,6 +32,7 @@ interface BackupSummary {
   pins: number;
   shortcuts: number;
   notes: number;
+  palettes?: number;
   hotkeyWarning?: string | null;
 }
 
@@ -244,7 +245,7 @@ export default function Settings() {
       const summary = await invoke<BackupSummary>("export_backup", { path: dest });
       setBackupMsg({
         kind: "ok",
-        text: `已匯出備份(釘選 ${summary.pins} 筆、捷徑 ${summary.shortcuts} 個、便條 ${summary.notes} 張)`,
+        text: `已匯出備份(釘選 ${summary.pins} 筆、捷徑 ${summary.shortcuts} 個、便條 ${summary.notes} 張、色票 ${summary.palettes ?? 0} 組)`,
       });
     } catch (e) {
       setBackupMsg({ kind: "error", text: String(e) });
@@ -278,7 +279,7 @@ export default function Settings() {
       await loadSettings();
       setDirty(false);
       setStatus(null);
-      const counts = `釘選 ${summary.pins} 筆、捷徑 ${summary.shortcuts} 個、便條 ${summary.notes} 張`;
+      const counts = `釘選 ${summary.pins} 筆、捷徑 ${summary.shortcuts} 個、便條 ${summary.notes} 張、色票 ${summary.palettes ?? 0} 組`;
       if (summary.hotkeyWarning) {
         setBackupMsg({
           kind: "warn",
@@ -566,7 +567,7 @@ export default function Settings() {
           <section className="card">
             <h2>備份與還原</h2>
             <p className="card-desc">
-              將設定、釘選與自訂變數、捷徑與便條匯出成單一 JSON 備份檔,方便換機或還原(不含暫存剪貼簿歷史、縮圖快取與開機自動啟動)。
+              將設定、釘選與自訂變數、捷徑、便條與簡報色票庫匯出成單一 JSON 備份檔,方便換機或還原(不含暫存剪貼簿歷史、縮圖快取與開機自動啟動)。
             </p>
             <div className="backup-actions">
               <button type="button" onClick={exportBackup} disabled={backupBusy}>匯出備份…</button>
@@ -577,7 +578,7 @@ export default function Settings() {
             )}
             {pendingImport && (
               <div className="backup-confirm">
-                <p>確定從「<b>{fileNameOf(pendingImport)}</b>」還原備份?這會覆蓋目前的設定、釘選、捷徑與便條。</p>
+                <p>確定從「<b>{fileNameOf(pendingImport)}</b>」還原備份?這會覆蓋目前的設定、釘選、捷徑、便條與簡報色票庫。</p>
                 <div className="backup-actions">
                   <button type="button" className="primary" onClick={confirmImport} disabled={backupBusy}>確定還原</button>
                   <button type="button" onClick={() => setPendingImport(null)} disabled={backupBusy}>取消</button>

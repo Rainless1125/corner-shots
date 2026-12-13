@@ -19,6 +19,7 @@ export interface MockData {
   files?: { id: number; path: string; name: string; dir: string; isDir: boolean; exists: boolean; copiedMs: number }[];
   shortcuts?: { id: number; name: string; target: string; kind: "url" | "folder" | "file" | "missing" }[];
   notes?: { id: number; text: string; updatedMs: number }[];
+  palettes?: { id: number; name: string; colors: { hex: string; name: string; r: number; g: number; b: number }[] }[];
   settings?: Record<string, unknown>;
   /** 模擬 plugin:dialog|open 的回傳路徑(null 表示使用者按取消) */
   dialogResult?: string | null;
@@ -29,6 +30,7 @@ export interface MockData {
     pins: number;
     shortcuts: number;
     notes: number;
+    palettes?: number;
     hotkeyWarning?: string | null;
     settings?: Record<string, unknown>;
   };
@@ -145,17 +147,86 @@ function installMock(
           return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
         }
         case "export_backup":
-          return { pins: st.pins.length, shortcuts: st.shortcuts.length, notes: st.notes.length, hotkeyWarning: null };
+          return {
+            pins: st.pins.length,
+            shortcuts: st.shortcuts.length,
+            notes: st.notes.length,
+            palettes: st.palettes.length,
+            hotkeyWarning: null,
+          };
         case "import_backup": {
-          const r = st.importResult ?? { pins: 2, shortcuts: 3, notes: 1, hotkeyWarning: null };
+          const r = st.importResult ?? { pins: 2, shortcuts: 3, notes: 1, palettes: 1, hotkeyWarning: null };
           if (r.settings) st.settings = { ...st.settings, ...r.settings };
-          return { pins: r.pins, shortcuts: r.shortcuts, notes: r.notes, hotkeyWarning: r.hotkeyWarning ?? null };
+          return {
+            pins: r.pins,
+            shortcuts: r.shortcuts,
+            notes: r.notes,
+            palettes: r.palettes ?? 0,
+            hotkeyWarning: r.hotkeyWarning ?? null,
+          };
         }
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
         case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips, pinVars: st.pinVars });
         case "list_files": return copy(st.files);
         case "list_shortcuts": return copy(st.shortcuts);
+        case "list_palettes": return copy(st.palettes);
+        case "create_palette": {
+          const name = String(args.name ?? "").trim();
+          if (!name) throw "請輸入色票組名稱";
+          if (st.palettes.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw "已有同名的色票組";
+          const created = { id: nextId++, name, colors: [] };
+          st.palettes.push(created);
+          changed("palettes-changed");
+          return copy(created);
+        }
+        case "rename_palette": {
+          const id = args.id as number;
+          const name = String(args.name ?? "").trim();
+          if (!name) throw "請輸入色票組名稱";
+          const p = st.palettes.find((x) => x.id === id);
+          if (!p) throw "找不到這個色票組";
+          p.name = name;
+          changed("palettes-changed");
+          return;
+        }
+        case "delete_palette":
+          st.palettes = st.palettes.filter((x) => x.id !== args.id);
+          changed("palettes-changed");
+          return;
+        case "add_palette_color": {
+          const id = args.paletteId as number;
+          const raw = String(args.hex ?? "").trim().replace(/^#/, "");
+          const full = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
+          if (!/^[0-9a-fA-F]{6}$/.test(full)) throw "色碼格式錯誤";
+          const hex = `#${full.toUpperCase()}`;
+          const p = st.palettes.find((x) => x.id === id);
+          if (!p) throw "找不到這個色票組";
+          if (p.colors.some((c) => c.hex === hex)) throw "這個色票組已經有這個顏色了";
+          const r = parseInt(full.slice(0, 2), 16);
+          const g = parseInt(full.slice(2, 4), 16);
+          const b = parseInt(full.slice(4, 6), 16);
+          p.colors.push({ hex, name: String(args.name ?? "").trim(), r, g, b });
+          changed("palettes-changed");
+          return copy(p);
+        }
+        case "remove_palette_color": {
+          const id = args.paletteId as number;
+          const hex = String(args.hex ?? "").trim().toUpperCase();
+          const p = st.palettes.find((x) => x.id === id);
+          if (p) p.colors = p.colors.filter((c) => c.hex !== hex);
+          changed("palettes-changed");
+          return;
+        }
+        case "update_palette_color_name": {
+          const id = args.paletteId as number;
+          const hex = String(args.hex ?? "").trim().toUpperCase();
+          const p = st.palettes.find((x) => x.id === id);
+          const sw = p?.colors.find((c) => c.hex === hex);
+          if (sw) sw.name = String(args.name ?? "").trim();
+          changed("palettes-changed");
+          return;
+        }
         case "list_notes":
           return copy(st.notes.map((n) => ({ ...n, title: (n.text.split("\n").map((l) => l.trim()).find(Boolean) ?? "") })));
         case "create_note": {
@@ -257,6 +328,7 @@ export class App {
       files: data.files ?? [],
       shortcuts: data.shortcuts ?? [],
       notes: data.notes ?? [],
+      palettes: data.palettes ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
       dialogResult: data.dialogResult ?? null,
       saveDialogResult: data.saveDialogResult ?? null,

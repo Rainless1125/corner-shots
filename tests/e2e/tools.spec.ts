@@ -178,3 +178,85 @@ test("在非工具分頁透過全域快捷鍵完成螢幕取字或取色時,會�
   await expect(page.locator(".color-list li button:first-of-type")).toHaveText(["#FF6600"]);
   await expect(page.locator(".toast")).toHaveText("已複製 #FF6600");
 });
+
+test("簡報色票分析:取色與手動色碼自動生成同色系四階與 WCAG 投影對比度建議並可複製", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("button");
+  await page.getByRole("tab", { name: "螢幕取色" }).click();
+
+  // 取一個公司深藍(#1D4ED8) → 應建議配白字、白底清楚,且生成 10% 極淺底 #E8EDFB 與 25% 邊框 #C7D3F5
+  await app.emit("color-picked", { hex: "#1D4ED8", r: 29, g: 78, b: 216 });
+  const studio = page.locator(".color-studio");
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".contrast-verdict")).toHaveText("投影建議：建議配白字");
+  await expect(studio.locator(".contrast-white-note")).toContainText("投影清楚");
+  await expect(studio.locator(".tone-card")).toHaveCount(4);
+  await expect(studio.locator(".tone-hex").nth(0)).toHaveText("#E8EDFB");
+  await expect(studio.locator(".tone-hex").nth(1)).toHaveText("#C7D3F5");
+  await expect(studio.locator(".tone-hex").nth(2)).toHaveText("#1D4ED8");
+
+  // 點極淺底階調複製 HEX、點「複製整組」複製四階摘要
+  await studio.locator(".tone-card").nth(0).click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"#E8EDFB"}');
+  await studio.getByRole("button", { name: "複製整組" }).click();
+  expect((await app.calls(/copy_text/)).at(-1)).toContain("極淺底 10%：#E8EDFB");
+
+  // 手動輸入亮黃色 #FACC15 → 投影建議改為配黑字,並提醒白底當字色偏淡
+  await page.getByRole("button", { name: "# 色碼" }).click();
+  const hexInput = page.getByLabel("輸入色碼");
+  await hexInput.fill("#facc15");
+  await hexInput.press("Enter");
+  await expect(studio.locator(".contrast-verdict")).toHaveText("投影建議：建議配黑字");
+  await expect(studio.locator(".contrast-white-note")).toContainText("偏淡");
+});
+
+test("持久化簡報色票庫:可建立色票組、收藏命名、一鍵存目前色、複製 HEX/RGB、更名與兩段刪除", async ({ app, page }) => {
+  await app.open({ tab: "tools" });
+  await app.show("leave");
+  await page.getByRole("tab", { name: "螢幕取色" }).click();
+
+  // 取公司藍並按「收藏」→ 建立「公司品牌色」色票組與「主藍」色票
+  await app.emit("color-picked", { hex: "#1D4ED8", r: 29, g: 78, b: 216 });
+  await page.getByRole("button", { name: "收藏目前顏色" }).click();
+  await page.getByLabel("新色票組名稱").fill("公司品牌色");
+  await page.getByLabel("顏色名稱").fill("主藍");
+  await page.getByRole("button", { name: "儲存" }).click();
+
+  const group = page.locator(".palette-group").first();
+  await expect(group.locator(".palette-title")).toContainText("公司品牌色");
+  await expect(group.locator(".palette-sw-name")).toHaveText(["主藍"]);
+
+  // 輸入結束後應正確釋放視窗可聚焦狀態(不卡住自動收起)
+  expect((await app.calls(/set_popup_focusable/)).at(-1)).toBe('set_popup_focusable {"focusable":false}');
+
+  // 在色票組內點擊 HEX 與 RGB 皆可複製
+  await group.locator(".palette-code").first().click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"#1D4ED8"}');
+  await group.getByRole("button", { name: "複製 主藍 的 RGB" }).click();
+  expect((await app.calls(/copy_text/)).at(-1)).toBe('copy_text {"text":"rgb(29, 78, 216)"}');
+
+  // 再取一個強調橘色,直接按該色票組標題上的「+ 存目前色」一鍵收藏
+  await app.emit("color-picked", { hex: "#F97316", r: 249, g: 115, b: 22 });
+  await group.getByRole("button", { name: "+ 存目前色" }).click();
+  await expect(group.locator(".palette-item")).toHaveCount(2);
+
+  // 移除強調橘色票
+  await group.getByRole("button", { name: "移除 #F97316" }).click();
+  await expect(group.locator(".palette-item")).toHaveCount(1);
+
+  // 重新命名色票組
+  await group.getByRole("button", { name: "重新命名 公司品牌色" }).click();
+  const renameInput = page.getByLabel("修改色票組名稱");
+  await renameInput.fill("客戶 A 提案");
+  await renameInput.press("Enter");
+  await expect(group.locator(".palette-title")).toContainText("客戶 A 提案");
+
+  // 刪除色票組需兩次點擊確認
+  const delBtn = group.getByRole("button", { name: "刪除色票組 客戶 A 提案" });
+  await delBtn.click();
+  await expect(delBtn).toHaveText("確認?");
+  await expect(page.locator(".palette-group")).toHaveCount(1);
+  await delBtn.click();
+  await expect(page.locator(".palette-group")).toHaveCount(0);
+});
+

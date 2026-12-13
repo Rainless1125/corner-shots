@@ -9,7 +9,7 @@ import { FilesView, type FileItem } from "./Files";
 import { ContextMenu } from "./ContextMenu";
 import { ShortcutsView, type ShortcutItem } from "./Shortcuts";
 import { NotesView, type NoteItem } from "./Notes";
-import { ToolsView, loadTool, saveTool, MAX_COLORS, MAX_OCRS, type OcrItem, type PickedColor, type Tool } from "./Tools";
+import { ToolsView, loadTool, saveTool, MAX_COLORS, MAX_OCRS, type OcrItem, type PaletteItem, type PickedColor, type Tool } from "./Tools";
 
 type Tab = "shots" | "clips" | "pins" | "files" | "shortcuts" | "notes" | "tools";
 const TABS: { id: Tab; label: string }[] = [
@@ -192,8 +192,12 @@ export default function App() {
   const [shortcuts, setShortcuts] = useState<ShortcutItem[] | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [notes, setNotes] = useState<NoteItem[] | null>(null);
+  const [palettes, setPalettes] = useState<PaletteItem[] | null>(null);
   const reloadNotes = useCallback(() => {
     invoke<NoteItem[]>("list_notes").then(setNotes).catch(() => setNotes(null));
+  }, []);
+  const reloadPalettes = useCallback(() => {
+    invoke<PaletteItem[]>("list_palettes").then(setPalettes).catch(() => setPalettes(null));
   }, []);
   const reloadShortcuts = useCallback(() => {
     invoke<ShortcutItem[]>("list_shortcuts").then(setShortcuts).catch(() => setShortcuts(null));
@@ -284,6 +288,7 @@ export default function App() {
         reloadClips();
         reloadShortcuts();
         reloadNotes();
+        reloadPalettes();
         setShown(true);
       }),
       listen("popup-hiding", () => {
@@ -294,12 +299,13 @@ export default function App() {
         setConfirmClear(false);
         cancelAutoHide();
         setShotMenu(null);
-        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setNotes(null); setQuery(""); }, 300);
+        hideTimer = window.setTimeout(() => { setData(null); setClips(null); setFiles(null); setShortcuts(null); setNotes(null); setPalettes(null); setQuery(""); }, 300);
       }),
       listen("screenshots-changed", () => setShown((s) => { if (s) reload(); return s; })),
       listen("clipboard-changed", () => setShown((s) => { if (s) reloadClips(); return s; })),
       listen("shortcuts-changed", () => setShown((s) => { if (s) reloadShortcuts(); return s; })),
       listen("notes-changed", () => setShown((s) => { if (s) reloadNotes(); return s; })),
+      listen("palettes-changed", () => setShown((s) => { if (s) reloadPalettes(); return s; })),
       // 取色/取字可由全域快捷鍵在任何分頁觸發,因此統一在主元件監聽並切到對應工具檢視結果
       listen<{ hex: string; r: number; g: number; b: number }>("color-picked", (e) => {
         const c = { ...e.payload, id: toolNextId.current++ };
@@ -328,7 +334,7 @@ export default function App() {
       }),
     ];
     return () => { clearTimeout(hideTimer); subs.forEach((s) => s.then((f) => f())); };
-  }, [reload, reloadClips, reloadShortcuts, reloadNotes, cancelAutoHide, selectTool, switchTab, showToast]);
+  }, [reload, reloadClips, reloadShortcuts, reloadNotes, reloadPalettes, cancelAutoHide, selectTool, switchTab, showToast]);
 
   // 從檔案總管把資料夾/檔案拖進「捷徑」分頁即新增(其他分頁不處理)
   const tabRef = useRef(tab);
@@ -456,6 +462,7 @@ export default function App() {
               onSelectTool={selectTool}
               colors={colors}
               onClearColors={() => setColors([])}
+              palettes={palettes}
               ocrs={ocrs}
               onClearOcrs={() => setOcrs([])}
               busy={toolBusy}
