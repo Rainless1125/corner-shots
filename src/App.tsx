@@ -492,6 +492,13 @@ export default function App() {
           items={[
             { label: "複製圖片", hint: "點擊", onSelect: () => shotAction("copy_image", shotMenu.item.id, "已複製圖片") },
             { label: "複製路徑", hint: "Shift+點擊", onSelect: () => shotAction("copy_path", shotMenu.item.id, "已複製路徑") },
+            {
+              label: "標註與美化…",
+              separatorBefore: true,
+              onSelect: () => {
+                invoke("open_image_editor", { source: "shot", id: shotMenu.item.id }).catch((e) => showToast(String(e)));
+              },
+            },
             { label: "開啟檔案位置", separatorBefore: true, onSelect: () => shotAction("reveal_shot", shotMenu.item.id) },
             { label: "用預設程式開啟", onSelect: () => shotAction("open_shot", shotMenu.item.id) },
             {

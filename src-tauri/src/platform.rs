@@ -536,6 +536,119 @@ pub fn set_clipboard_files(_owner: isize, _paths: &[String]) -> Result<(), Strin
     Err("目前平台不支援".into())
 }
 
+/// 同時寫入 PNG(保留完整透明通道,PowerPoint / Google Slides / Chrome / Word 優先讀取)
+/// 與 CF_DIB(相容傳統 Win32 程式)到剪貼簿。
+#[cfg(windows)]
+pub fn set_clipboard_png_and_dib(png: &[u8], width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_DIB: u32 = 8;
+
+    let pixel_bytes = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)).ok_or("圖片尺寸溢位")?;
+    if rgba.len() != pixel_bytes || png.is_empty() {
+        return Err("無效的圖片資料".into());
+    }
+    let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+    let dib_size = header_size.checked_add(pixel_bytes).ok_or("圖片尺寸溢位")?;
+
+    unsafe {
+        // 準備 PNG HGLOBAL
+        let h_png = GlobalAlloc(GMEM_MOVEABLE, png.len());
+        if h_png.is_null() {
+            return Err("無法配置剪貼簿記憶體".into());
+        }
+        let p_png = GlobalLock(h_png) as *mut u8;
+        if p_png.is_null() {
+            GlobalFree(h_png);
+            return Err("無法鎖定剪貼簿記憶體".into());
+        }
+        std::ptr::copy_nonoverlapping(png.as_ptr(), p_png, png.len());
+        GlobalUnlock(h_png);
+
+        // 準備 CF_DIB(32-bit bottom-up BGRA,透明處先白底混合供不支援 alpha 的舊程式顯示)
+        let h_dib = GlobalAlloc(GMEM_MOVEABLE, dib_size);
+        if h_dib.is_null() {
+            GlobalFree(h_png);
+            return Err("無法配置剪貼簿記憶體".into());
+        }
+        let p_dib = GlobalLock(h_dib) as *mut u8;
+        if p_dib.is_null() {
+            GlobalFree(h_png);
+            GlobalFree(h_dib);
+            return Err("無法鎖定剪貼簿記憶體".into());
+        }
+        let mut bih: BITMAPINFOHEADER = std::mem::zeroed();
+        bih.biSize = header_size as u32;
+        bih.biWidth = width as i32;
+        bih.biHeight = height as i32; // 正值 = bottom-up
+        bih.biPlanes = 1;
+        bih.biBitCount = 32;
+        bih.biCompression = BI_RGB;
+        bih.biSizeImage = pixel_bytes as u32;
+        std::ptr::copy_nonoverlapping(&bih as *const BITMAPINFOHEADER as *const u8, p_dib, header_size);
+
+        let dst_pixels = std::slice::from_raw_parts_mut(p_dib.add(header_size), pixel_bytes);
+        let row_bytes = (width as usize) * 4;
+        for y in 0..(height as usize) {
+            let src_row = &rgba[(height as usize - 1 - y) * row_bytes..][..row_bytes];
+            let dst_row = &mut dst_pixels[y * row_bytes..][..row_bytes];
+            for (s, d) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+                let a = s[3] as u16;
+                let inv = 255 - a;
+                let r = ((s[0] as u16 * a + 255 * inv + 127) / 255) as u8;
+                let g = ((s[1] as u16 * a + 255 * inv + 127) / 255) as u8;
+                let b = ((s[2] as u16 * a + 255 * inv + 127) / 255) as u8;
+                d[0] = b;
+                d[1] = g;
+                d[2] = r;
+                d[3] = 255;
+            }
+        }
+        GlobalUnlock(h_dib);
+
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        if !opened {
+            GlobalFree(h_png);
+            GlobalFree(h_dib);
+            return Err("剪貼簿被其他程式占用,請再試一次".into());
+        }
+        EmptyClipboard();
+        let png_fmt = RegisterClipboardFormatW(wide("PNG").as_ptr());
+        let ok_png = png_fmt != 0 && !SetClipboardData(png_fmt, h_png as _).is_null();
+        if !ok_png {
+            GlobalFree(h_png);
+        }
+        let ok_dib = !SetClipboardData(CF_DIB, h_dib as _).is_null();
+        if !ok_dib {
+            GlobalFree(h_dib);
+        }
+        CloseClipboard();
+        if ok_png || ok_dib { Ok(()) } else { Err("無法寫入剪貼簿".into()) }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_clipboard_png_and_dib(_png: &[u8], width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    crate::actions::with_clipboard(|c| {
+        c.set_image(arboard::ImageData {
+            width: width as usize,
+            height: height as usize,
+            bytes: std::borrow::Cow::Borrowed(rgba),
+        })
+    })
+}
+
 // ---------------- 檔案操作(截圖右鍵選單) ----------------
 
 /// 在檔案總管開啟所在資料夾並選取該檔案。

@@ -428,11 +428,7 @@ pub async fn copy_clip(clips: State<'_, SharedClips>, id: u64) -> Result<(), Str
             let rgba = image::load_from_memory_with_format(&png, ImageFormat::Png)
                 .map_err(|e| format!("無法讀取圖片:{e}"))?
                 .into_rgba8();
-            let (w, h) = (rgba.width() as usize, rgba.height() as usize);
-            let bytes = rgba.into_raw();
-            crate::actions::with_clipboard(|c| {
-                c.set_image(arboard::ImageData { width: w, height: h, bytes: std::borrow::Cow::Borrowed(&bytes) })
-            })
+            platform::set_clipboard_png_and_dib(&png, rgba.width(), rgba.height(), rgba.as_raw())
         })
         .await
         .map_err(|e| e.to_string())?,
@@ -637,7 +633,7 @@ pub fn reorder_pins(app: AppHandle, clips: State<'_, SharedClips>, ids: Vec<u64>
 
 /// 以暫存檔原子寫入圖片(PNG 原樣無損寫出;若目標副檔名為 .jpg/.jpeg 則轉存高品質 JPEG)。
 /// 使用 `.tmp` 副檔名可避免截圖資料夾監看器在寫入中途讀取到不完整的圖片檔。
-fn write_image_atomic(png: &[u8], dest: &std::path::Path) -> Result<String, String> {
+pub(crate) fn write_image_atomic(png: &[u8], dest: &std::path::Path) -> Result<String, String> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

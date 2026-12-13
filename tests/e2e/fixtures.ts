@@ -32,6 +32,8 @@ export interface MockData {
     hotkeyWarning?: string | null;
     settings?: Record<string, unknown>;
   };
+  /** 模擬圖片標註視窗載入的原圖資訊 */
+  editorImage?: { rev: number; name: string; width: number; height: number } | null;
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
@@ -57,11 +59,12 @@ const DEFAULT_SETTINGS = {
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
 function installMock(
-  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "pinVars">> & {
+  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "editorImage" | "pinVars">> & {
     tab: string;
     dialogResult: string | null;
     saveDialogResult: string | null;
     importResult: MockData["importResult"] | null;
+    editorImage: MockData["editorImage"] | null;
     fail: Record<string, string>;
     pinVars: typeof DEFAULT_PIN_VARS;
   },
@@ -94,9 +97,14 @@ function installMock(
       w["_" + id] = cb;
       return id;
     },
-    convertFileSrc: (path: string, protocol: string) => `data:image/svg+xml,${encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="190"><rect width="300" height="190" fill="#3b82f6"/><text x="10" y="30">${protocol}:${path}</text></svg>`,
-    )}`,
+    convertFileSrc: (path: string, protocol: string) => {
+      const isEd = path.startsWith("editor-");
+      const ew = isEd && st.editorImage ? st.editorImage.width : 300;
+      const eh = isEd && st.editorImage ? st.editorImage.height : 190;
+      return `data:image/svg+xml,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${ew}" height="${eh}"><rect width="${ew}" height="${eh}" fill="#3b82f6"/><text x="10" y="30">${protocol}:${path}</text></svg>`,
+      )}`;
+    },
     invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
       if (cmd === "plugin:event|listen") {
         const ev = args.event as string;
@@ -124,6 +132,13 @@ function installMock(
           return st.saveDialogResult;
         }
         case "get_settings": return copy(st.settings);
+        case "get_editor_image": return st.editorImage ? copy(st.editorImage) : null;
+        case "copy_edited_image": return;
+        case "save_edited_image_to_screenshots": return "edit_20261213_130000.png";
+        case "save_edited_image_as": {
+          const p = String(args.path ?? "");
+          return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+        }
         case "save_clip_image_to_screenshots": return "clip_20261213_120000.png";
         case "save_clip_image_as": {
           const p = String(args.path ?? "");
@@ -246,6 +261,7 @@ export class App {
       dialogResult: data.dialogResult ?? null,
       saveDialogResult: data.saveDialogResult ?? null,
       importResult: data.importResult ?? null,
+      editorImage: data.editorImage ?? null,
       fail: data.fail ?? {},
     };
     await this.page.addInitScript(installMock, full);

@@ -5,6 +5,7 @@ mod backup;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
+mod editor;
 mod colorlogic;
 mod colorpick;
 mod ocrlogic;
@@ -51,6 +52,7 @@ pub fn run() {
     let clips = clipboard::ClipHistory::new(loaded.clipboard, loaded.pin_vars);
     let shortcut_store = shortcuts::ShortcutStore::load();
     let note_store = notes::NoteStore::load();
+    let editor_state = editor::EditorState::new();
 
     tauri::Builder::default()
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
@@ -67,6 +69,7 @@ pub fn run() {
         .manage(clips.clone())
         .manage(shortcut_store)
         .manage(note_store)
+        .manage(editor_state)
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
             popup::hide_popup,
@@ -90,6 +93,11 @@ pub fn run() {
             settings::open_project_url,
             backup::export_backup,
             backup::import_backup,
+            editor::open_image_editor,
+            editor::get_editor_image,
+            editor::copy_edited_image,
+            editor::save_edited_image_to_screenshots,
+            editor::save_edited_image_as,
             shortcuts::list_shortcuts,
             shortcuts::add_shortcut,
             shortcuts::update_shortcut,

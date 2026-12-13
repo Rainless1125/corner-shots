@@ -231,12 +231,28 @@ fn make_thumbnail(src: &Path, edge: u32) -> Result<Vec<u8>, String> {
 /// thumb 協定:`thumb://localhost/<id>`(Windows 為 `http://thumb.localhost/<id>`)
 /// - `<id>` / `<id>.l`:截圖縮圖 / hover 預覽大圖(JPEG)
 /// - `clip-<id>` / `clip-<id>.l`:記憶體中的剪貼簿圖片縮圖 / 原圖預覽(PNG)
+/// - `editor-<rev>`:圖片標註與美化視窗的原尺寸 PNG
 pub fn handle_thumb_request(
     app: &AppHandle,
     request: tauri::http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
     let raw = request.uri().path().trim_matches('/').to_string();
+    if let Some(rev) = raw.strip_prefix("editor-").and_then(|s| s.parse::<u64>().ok()) {
+        let ed = app.state::<crate::editor::SharedEditor>().inner().clone();
+        thread::spawn(move || {
+            let resp = match ed.image_bytes(rev) {
+                Some(bytes) => Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "no-store")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body((*bytes).clone()),
+                None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()),
+            };
+            responder.respond(resp.unwrap());
+        });
+        return;
+    }
     let (id, large) = match raw.strip_suffix(".l") {
         Some(id) => (id.to_string(), true),
         None => (raw, false),

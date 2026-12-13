@@ -4,7 +4,8 @@
   "description": "main window capability",
   "windows": [
     "main",
-    "settings"
+    "settings",
+    "editor"
   ],
   "permissions": [
     "core:default",
