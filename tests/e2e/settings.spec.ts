@@ -191,12 +191,14 @@ test("備份與還原:可匯出單檔備份,匯入前顯示確認並重新載入
       pins: [{ id: 1, text: "常用文字", copiedMs: Date.now() }],
       shortcuts: [{ id: 2, name: "專案", target: "C:\\proj", kind: "folder" }],
       notes: [{ id: 3, text: "便條 1", updatedMs: Date.now() }],
+      palettes: [{ id: 4, name: "公司主色", colors: [{ hex: "#1D4ED8", name: "主藍", r: 29, g: 78, b: 216 }] }],
       saveDialogResult: "D:\\backup\\corner-shots-backup.json",
       dialogResult: "D:\\backup\\corner-shots-backup.json",
       importResult: {
         pins: 4,
         shortcuts: 2,
         notes: 5,
+        palettes: 3,
         hotkeyWarning: "Ctrl+Alt+KeyO 已被其他程式占用",
         settings: {
           pinVars: {
@@ -212,7 +214,7 @@ test("備份與還原:可匯出單檔備份,匯入前顯示確認並重新載入
   const card = page.locator(".card", { has: page.getByRole("heading", { name: "備份與還原", exact: true }) });
   await card.getByRole("button", { name: "匯出備份…" }).click();
   expect(await app.calls(/export_backup/)).toEqual(['export_backup {"path":"D:\\\\backup\\\\corner-shots-backup.json"}']);
-  await expect(card.locator(".backup-msg.ok")).toContainText("已匯出備份(釘選 1 筆、捷徑 1 個、便條 1 張)");
+  await expect(card.locator(".backup-msg.ok")).toContainText("已匯出備份(釘選 1 筆、捷徑 1 個、便條 1 張、色票 1 組)");
 
   // 點「匯入還原…」先出現確認列,按取消不匯入
   await card.getByRole("button", { name: "匯入還原…" }).click();
@@ -225,7 +227,7 @@ test("備份與還原:可匯出單檔備份,匯入前顯示確認並重新載入
   await card.getByRole("button", { name: "匯入還原…" }).click();
   await card.getByRole("button", { name: "確定還原" }).click();
   expect(await app.calls(/import_backup/)).toEqual(['import_backup {"path":"D:\\\\backup\\\\corner-shots-backup.json"}']);
-  await expect(card.locator(".backup-msg.warn")).toContainText("已還原備份(釘選 4 筆、捷徑 2 個、便條 5 張)");
+  await expect(card.locator(".backup-msg.warn")).toContainText("已還原備份(釘選 4 筆、捷徑 2 個、便條 5 張、色票 3 組)");
   await expect(card.locator(".backup-msg.warn")).toContainText("Ctrl+Alt+KeyO 已被其他程式占用");
 
   // 切到釘選變數頁籤確認設定已重新載入

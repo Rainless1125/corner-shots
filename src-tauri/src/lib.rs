@@ -13,6 +13,7 @@ mod ocrpick;
 mod notelogic;
 mod notes;
 mod order;
+mod palettes;
 mod filelogic;
 mod hot_corner;
 mod hotkey;
@@ -52,6 +53,7 @@ pub fn run() {
     let clips = clipboard::ClipHistory::new(loaded.clipboard, loaded.pin_vars);
     let shortcut_store = shortcuts::ShortcutStore::load();
     let note_store = notes::NoteStore::load();
+    let palette_store = palettes::PaletteStore::load();
     let editor_state = editor::EditorState::new();
 
     tauri::Builder::default()
@@ -69,6 +71,7 @@ pub fn run() {
         .manage(clips.clone())
         .manage(shortcut_store)
         .manage(note_store)
+        .manage(palette_store)
         .manage(editor_state)
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
@@ -98,6 +101,13 @@ pub fn run() {
             editor::copy_edited_image,
             editor::save_edited_image_to_screenshots,
             editor::save_edited_image_as,
+            palettes::list_palettes,
+            palettes::create_palette,
+            palettes::rename_palette,
+            palettes::delete_palette,
+            palettes::add_palette_color,
+            palettes::remove_palette_color,
+            palettes::update_palette_color_name,
             shortcuts::list_shortcuts,
             shortcuts::add_shortcut,
             shortcuts::update_shortcut,

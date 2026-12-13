@@ -2,7 +2,7 @@
 //!
 //! 匯出內容包含:
 //! - 設定(截圖資料夾、觸發角落、關閉方式、快捷鍵、剪貼簿設定、釘選自訂變數)
-//! - 釘選(pins)、捷徑(shortcuts)、便條(notes)
+//! - 釘選(pins)、捷徑(shortcuts)、便條(notes)、簡報色票庫(palettes)
 //! 不包含暫存的記憶體剪貼簿歷史、縮圖快取與開機自動啟動(屬於本機登錄檔)。
 
 use std::fs;
@@ -17,6 +17,7 @@ use crate::hot_corner::SharedConfig;
 use crate::hotkey::{self, HotkeyState};
 use crate::library::SharedLibrary;
 use crate::notes::{NoteRecord, SharedNotes};
+use crate::palettes::{PaletteRecord, SharedPalettes};
 use crate::popup::{PopupSettings, SharedPopup};
 use crate::rules;
 use crate::settings::{self, Settings};
@@ -43,6 +44,8 @@ pub(crate) struct BackupBundle {
     pub(crate) shortcuts: Vec<ShortcutRecord>,
     #[serde(default)]
     pub(crate) notes: Vec<NoteRecord>,
+    #[serde(default)]
+    pub(crate) palettes: Vec<PaletteRecord>,
 }
 
 /// 匯出或匯入成功後回傳給前端顯示的摘要資訊
@@ -52,6 +55,7 @@ pub struct BackupSummary {
     pub pins: usize,
     pub shortcuts: usize,
     pub notes: usize,
+    pub palettes: usize,
     /// 匯入時若快捷鍵在本機被其他程式占用,會先停用快捷鍵並回報原因,其餘設定與資料仍正常還原
     pub hotkey_warning: Option<String>,
 }
@@ -120,7 +124,7 @@ fn write_json_atomic(dest: &Path, json: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 匯出目前設定、釘選、捷徑與便條到單一 JSON 備份檔
+/// 匯出目前設定、釘選、捷徑、便條與色票庫到單一 JSON 備份檔
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn export_backup(
@@ -132,6 +136,7 @@ pub fn export_backup(
     hotkey_state: State<'_, HotkeyState>,
     shortcuts: State<'_, SharedShortcuts>,
     notes: State<'_, SharedNotes>,
+    palettes: State<'_, SharedPalettes>,
     path: String,
 ) -> Result<BackupSummary, String> {
     let dest = normalize_backup_path(&path)?;
@@ -151,11 +156,13 @@ pub fn export_backup(
         pins: clips.export_pins(),
         shortcuts: shortcuts.export_records(),
         notes: notes.export_records(),
+        palettes: palettes.export_records(),
     };
     let summary = BackupSummary {
         pins: bundle.pins.len(),
         shortcuts: bundle.shortcuts.len(),
         notes: bundle.notes.len(),
+        palettes: bundle.palettes.len(),
         hotkey_warning: None,
     };
     let json = serde_json::to_string_pretty(&bundle).map_err(|e| format!("無法序列化備份:{e}"))?;
@@ -163,7 +170,7 @@ pub fn export_backup(
     Ok(summary)
 }
 
-/// 從單一 JSON 備份檔還原設定、釘選、捷徑與便條並立即生效
+/// 從單一 JSON 備份檔還原設定、釘選、捷徑、便條與色票庫並立即生效
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn import_backup(
@@ -174,6 +181,7 @@ pub fn import_backup(
     popup: State<'_, SharedPopup>,
     shortcuts: State<'_, SharedShortcuts>,
     notes: State<'_, SharedNotes>,
+    palettes: State<'_, SharedPalettes>,
     path: String,
 ) -> Result<BackupSummary, String> {
     let trimmed = path.trim();
@@ -210,19 +218,28 @@ pub fn import_backup(
     let pins = clips.replace_pins(bundle.pins)?;
     let shortcuts_count = shortcuts.replace_all(bundle.shortcuts)?;
     let notes_count = notes.replace_all(bundle.notes)?;
+    let palettes_count = palettes.replace_all(bundle.palettes)?;
 
     let _ = app.emit(settings::EVENT_SETTINGS_CHANGED, ());
     let _ = app.emit(crate::clipboard::EVENT_CHANGED, ());
     let _ = app.emit(crate::shortcuts::EVENT_CHANGED, ());
     let _ = app.emit(crate::notes::EVENT_CHANGED, ());
+    let _ = app.emit(crate::palettes::EVENT_CHANGED, ());
     let _ = app.emit(crate::library::EVENT_CHANGED, ());
 
-    Ok(BackupSummary { pins, shortcuts: shortcuts_count, notes: notes_count, hotkey_warning })
+    Ok(BackupSummary {
+        pins,
+        shortcuts: shortcuts_count,
+        notes: notes_count,
+        palettes: palettes_count,
+        hotkey_warning,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palettes::SwatchRecord;
 
     fn sample_bundle() -> BackupBundle {
         let mut settings = Settings::default();
@@ -231,12 +248,16 @@ mod tests {
         BackupBundle {
             format: BACKUP_FORMAT.into(),
             schema_version: BACKUP_SCHEMA_VERSION,
-            app_version: "0.11.1".into(),
+            app_version: "0.14.0".into(),
             exported_at: 1_700_000_000_000,
             settings,
             pins: vec![PinRecord { text: "您好 {{MyName}}".into(), pinned_ms: 100 }],
             shortcuts: vec![ShortcutRecord { name: "GitHub".into(), target: "https://github.com".into() }],
             notes: vec![NoteRecord { text: "待辦\n買牛奶".into(), updated_ms: 200 }],
+            palettes: vec![PaletteRecord {
+                name: "公司品牌色".into(),
+                colors: vec![SwatchRecord { hex: "#1D4ED8".into(), name: "主藍".into() }],
+            }],
         }
     }
 
@@ -249,6 +270,14 @@ mod tests {
         assert_eq!(parsed.pins.len(), 1);
         assert_eq!(parsed.shortcuts.len(), 1);
         assert_eq!(parsed.notes.len(), 1);
+        assert_eq!(parsed.palettes.len(), 1);
+        assert_eq!(parsed.palettes[0].colors[0].hex, "#1D4ED8");
+
+        // 向下相容舊版備份檔(不含 palettes 欄位)
+        let mut val: serde_json::Value = serde_json::from_str(&json).unwrap();
+        val.as_object_mut().unwrap().remove("palettes");
+        let legacy = parse_and_validate_backup(&val.to_string()).unwrap();
+        assert!(legacy.palettes.is_empty());
     }
 
     #[test]
