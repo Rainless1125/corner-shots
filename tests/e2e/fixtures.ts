@@ -22,6 +22,16 @@ export interface MockData {
   settings?: Record<string, unknown>;
   /** 模擬 plugin:dialog|open 的回傳路徑(null 表示使用者按取消) */
   dialogResult?: string | null;
+  /** 模擬 plugin:dialog|save 的回傳路徑(null 表示使用者按取消) */
+  saveDialogResult?: string | null;
+  /** 模擬 import_backup 的回傳摘要與還原後的新設定 */
+  importResult?: {
+    pins: number;
+    shortcuts: number;
+    notes: number;
+    hotkeyWarning?: string | null;
+    settings?: Record<string, unknown>;
+  };
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
@@ -46,7 +56,16 @@ const DEFAULT_SETTINGS = {
 };
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
-function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "pinVars">> & { tab: string; dialogResult: string | null; fail: Record<string, string>; pinVars: typeof DEFAULT_PIN_VARS }) {
+function installMock(
+  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "pinVars">> & {
+    tab: string;
+    dialogResult: string | null;
+    saveDialogResult: string | null;
+    importResult: MockData["importResult"] | null;
+    fail: Record<string, string>;
+    pinVars: typeof DEFAULT_PIN_VARS;
+  },
+) {
   const w = window as unknown as Record<string, unknown>;
   const handlers: Record<string, Map<number, number>> = {};
   const calls: string[] = [];
@@ -100,7 +119,23 @@ function installMock(data: Required<Omit<MockData, "tab" | "fail" | "dialogResul
           if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
           return st.dialogResult;
         }
-        case "get_settings": return st.settings;
+        case "plugin:dialog|save": {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          return st.saveDialogResult;
+        }
+        case "get_settings": return copy(st.settings);
+        case "save_clip_image_to_screenshots": return "clip_20261213_120000.png";
+        case "save_clip_image_as": {
+          const p = String(args.path ?? "");
+          return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+        }
+        case "export_backup":
+          return { pins: st.pins.length, shortcuts: st.shortcuts.length, notes: st.notes.length, hotkeyWarning: null };
+        case "import_backup": {
+          const r = st.importResult ?? { pins: 2, shortcuts: 3, notes: 1, hotkeyWarning: null };
+          if (r.settings) st.settings = { ...st.settings, ...r.settings };
+          return { pins: r.pins, shortcuts: r.shortcuts, notes: r.notes, hotkeyWarning: r.hotkeyWarning ?? null };
+        }
         case "set_vibrancy": return true;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
         case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips, pinVars: st.pinVars });
@@ -209,6 +244,8 @@ export class App {
       notes: data.notes ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
       dialogResult: data.dialogResult ?? null,
+      saveDialogResult: data.saveDialogResult ?? null,
+      importResult: data.importResult ?? null,
       fail: data.fail ?? {},
     };
     await this.page.addInitScript(installMock, full);

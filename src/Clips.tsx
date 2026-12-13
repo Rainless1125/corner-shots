@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { groupByDay } from "./lib/group";
 import { CUSTOM_PIN_VARS, expandPinVars, hasPinVars, TIME_PIN_VARS, unsetCustomVars, type PinVarsValues } from "./lib/pinVars";
 import { useDragSort } from "./lib/useDragSort";
@@ -36,6 +38,12 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
+function defaultClipImageName(copiedMs: number): string {
+  const d = new Date(copiedMs || Date.now());
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `clip_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+}
+
 /** 內容是否長到清單裡顯示不完,才需要 hover 預覽 */
 export const isLong = (text: string) => text.length > SHOW_CHARS || text.split("\n").length > 3;
 
@@ -49,6 +57,9 @@ interface ItemProps {
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   onEdit?: (e: ClipEntry) => void;
+  onSaveToShots?: (e: ClipEntry) => void;
+  onSaveAs?: (e: ClipEntry) => void;
+  onMenu?: (e: ClipEntry, x: number, y: number) => void;
   /** 釘選分頁的拖曳排序(其他情況為 undefined) */
   sort?: {
     props: { "data-sort-id": number; onMouseDown: (e: React.MouseEvent) => void; style?: React.CSSProperties };
@@ -81,9 +92,34 @@ function Pencil() {
   );
 }
 
+/** 資料夾加箭頭:快速保存到截圖資料夾 */
+function SaveToShotsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"
+        fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round"
+      />
+      <path d="M8 6.8v3.8M6.4 9.1L8 10.7l1.6-1.6" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** 下載箭頭:另存圖片到自選路徑 */
+function SaveAsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path d="M8 2.2v7.3M5.3 6.9L8 9.6l2.7-2.7" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3 11.2v1.6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 type Feedback = "idle" | "copied" | "error";
 
-function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, sort }: ItemProps) {
+function ClipItem({
+  entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, onSaveToShots, onSaveAs, onMenu, sort,
+}: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
   const feedbackTimer = useRef<number>();
@@ -134,14 +170,33 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
     onEdit?.(entry);
   };
 
+  const quickSave = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHover();
+    onSaveToShots?.(entry);
+  };
+
+  const saveAs = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHover();
+    onSaveAs?.(entry);
+  };
+
   return (
     <div
       data-sort-id={sort?.props["data-sort-id"]}
       className={`clip ${pinned ? "is-pinned" : ""} ${image ? "is-image" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title={image ? "點擊複製圖片" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
+      title={image ? "點擊複製圖片 · 右鍵可存成圖片檔" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
       onClick={copy}
+      onContextMenu={(e) => {
+        if (image && onMenu) {
+          e.preventDefault();
+          cancelHover();
+          onMenu(entry, e.clientX, e.clientY);
+        }
+      }}
       onMouseEnter={() => { if (image || isLong(entry.text) || dynamic) timer.current = window.setTimeout(() => onHover(entry), PREVIEW_DELAY); }}
       onMouseLeave={cancelHover}
     >
@@ -166,6 +221,16 @@ function ClipItem({ entry, index, pinned, autoClose, onAutoHide, onHover, onToas
       </div>
       <div className="feedback">{feedback === "copied" ? (image ? "已複製圖片" : "已複製") : feedback === "error" ? "複製失敗" : ""}</div>
       <div className="clip-actions">
+        {image && onSaveToShots && (
+          <button className="clip-btn save-shot" title="快速保存到截圖資料夾" aria-label="存到截圖資料夾" onClick={quickSave}>
+            <SaveToShotsIcon />
+          </button>
+        )}
+        {image && onSaveAs && (
+          <button className="clip-btn save-as" title="另存圖片到自選路徑…" aria-label="另存圖片" onClick={saveAs}>
+            <SaveAsIcon />
+          </button>
+        )}
         {pinned && onEdit && (
           <button className="clip-btn edit" title="編輯" aria-label="編輯" onClick={edit}>
             <Pencil />
@@ -207,13 +272,16 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
   const [form, setForm] = useState<PinForm | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ entry: ClipEntry; x: number; y: number } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const pendingCaret = useRef<number | null>(null);
+  const savingRef = useRef(false);
 
-  // 視窗收起或切回歷史分頁時關閉表單
+  // 視窗收起或切換分頁時關閉表單與右鍵選單
   useEffect(() => {
     if (!data || mode !== "pins") { pendingCaret.current = null; setForm(null); setError(null); }
+    if (!data || mode !== "history") setMenu(null);
   }, [data, mode]);
 
   // 表單開啟後立即同步捲動與聚焦,避免使用者剛打開就點變數按鈕時還未取得焦點
@@ -289,10 +357,74 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     }
   };
 
+  const saveToShots = async (entry: ClipEntry) => {
+    try {
+      const name = await invoke<string>("save_clip_image_to_screenshots", { id: entry.id });
+      onToast(`已存到截圖資料夾：${name}`, "info");
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  // 開啟系統另存對話框期間維持視窗可聚焦與暫停自動收起,避免「移開即關」在選完路徑前就把視窗收掉
+  const saveAs = async (entry: ClipEntry) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    await Promise.all([
+      invoke("set_popup_focusable", { focusable: true }),
+      invoke("set_popup_hold", { hold: true }),
+    ]);
+    try {
+      const dest = await saveDialog({
+        title: "另存圖片",
+        defaultPath: defaultClipImageName(entry.copiedMs),
+        filters: [
+          { name: "PNG 圖片", extensions: ["png"] },
+          { name: "JPEG 圖片", extensions: ["jpg", "jpeg"] },
+        ],
+      });
+      if (!dest) return;
+      const name = await invoke<string>("save_clip_image_as", { id: entry.id, path: dest });
+      onToast(`已另存圖片：${name}`, "info");
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      savingRef.current = false;
+      await Promise.all([
+        invoke("set_popup_focusable", { focusable: false }),
+        invoke("set_popup_hold", { hold: false }),
+      ]);
+    }
+  };
+
+  const imageMenuItems = (entry: ClipEntry): MenuItem[] => [
+    {
+      label: "複製圖片",
+      onSelect: () => {
+        invoke("copy_clip", { id: entry.id })
+          .then(() => {
+            onToast("已複製圖片", "info");
+            if (autoClose) onAutoHide(700);
+          })
+          .catch((e) => onToast(String(e)));
+      },
+    },
+    { label: "快速存到截圖資料夾", separatorBefore: true, onSelect: () => { void saveToShots(entry); } },
+    { label: "另存圖片…", onSelect: () => { void saveAs(entry); } },
+    {
+      label: "刪除這筆",
+      separatorBefore: true,
+      onSelect: () => { invoke("remove_clip", { id: entry.id }).catch((e) => onToast(String(e))); },
+    },
+  ];
+
   const item = (c: ClipEntry, i: number) => (
     <ClipItem
       key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onAutoHide={onAutoHide} onHover={onHover} onToast={onToast}
       onEdit={mode === "pins" ? (e) => openForm({ mode: "edit", id: e.id }, e.text) : undefined}
+      onSaveToShots={mode === "history" ? saveToShots : undefined}
+      onSaveAs={mode === "history" ? saveAs : undefined}
+      onMenu={mode === "history" ? (entry, x, y) => setMenu({ entry, x, y }) : undefined}
       sort={mode === "pins" ? { props: sort.rowProps(c.id), dragging: sort.draggingId === c.id, wasDragged: sort.wasDragged } : undefined}
     />
   );
@@ -365,7 +497,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
                       type="button"
                       className="pin-open-settings"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => invoke("open_settings").catch((e) => onToast(String(e)))}
+                      onClick={() => invoke("open_settings", { tab: "vars" }).catch((e) => onToast(String(e)))}
                     >
                       前往設定
                     </button>
@@ -419,6 +551,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
           <div className="clip-list">{g.items.map((c) => item(c, index++))}</div>
         </section>
       ))}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={imageMenuItems(menu.entry)} onClose={() => setMenu(null)} />}
     </>
   );
 }

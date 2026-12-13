@@ -1,6 +1,7 @@
 mod geometry;
 mod actions;
 mod autostart;
+mod backup;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
@@ -87,6 +88,8 @@ pub fn run() {
             settings::set_autostart,
             settings::open_settings,
             settings::open_project_url,
+            backup::export_backup,
+            backup::import_backup,
             shortcuts::list_shortcuts,
             shortcuts::add_shortcut,
             shortcuts::update_shortcut,
@@ -113,6 +116,8 @@ pub fn run() {
             clipboard::add_pin,
             clipboard::update_pin,
             clipboard::reorder_pins,
+            clipboard::save_clip_image_to_screenshots,
+            clipboard::save_clip_image_as,
             clipboard::list_files,
             clipboard::copy_files,
             clipboard::remove_file_entry,

@@ -10,7 +10,8 @@ const release = (tag: string) => ({
 
 test("快捷鍵錄製:只有 Shift 會被拒絕;合法組合正確錄製,並在錄製前後暫停/恢復快捷鍵", async ({ app, page }) => {
   await app.open({}, "/?view=settings");
-  const card = page.locator(".card", { hasText: "視窗與快捷鍵" });
+  await page.getByRole("tab", { name: "快捷鍵" }).click();
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "全域快捷鍵", exact: true }) });
   const rec = card.getByRole("button", { name: "視窗快捷鍵" });
   await card.locator('input[role="switch"]').nth(0).click();
   await rec.click();
@@ -23,7 +24,8 @@ test("快捷鍵錄製:只有 Shift 會被拒絕;合法組合正確錄製,並在�
 
 test("工具直達快捷鍵:可獨立開啟並錄製螢幕取字與螢幕取色快捷鍵,切換錄製不重複暫停", async ({ app, page }) => {
   await app.open({}, "/?view=settings");
-  const card = page.locator(".card", { hasText: "視窗與快捷鍵" });
+  await page.getByRole("tab", { name: "快捷鍵" }).click();
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "全域快捷鍵", exact: true }) });
   const ocrRec = card.getByRole("button", { name: "螢幕取字快捷鍵" });
   const colorRec = card.getByRole("button", { name: "螢幕取色快捷鍵" });
   await expect(ocrRec).toBeDisabled();
@@ -115,6 +117,7 @@ for (const [name, handler, expected] of [
   test(`檢查更新:${name}`, async ({ app, page }) => {
     await page.route(LATEST, handler);
     await app.open({ version: "0.7.0" }, "/?view=settings");
+    await page.getByRole("tab", { name: "備份與更新" }).click();
     await page.getByRole("button", { name: "檢查更新" }).click();
     await expect(page.locator(".card", { hasText: "關於與更新" })).toContainText(expected);
   });
@@ -122,7 +125,8 @@ for (const [name, handler, expected] of [
 
 test("有新版本時,「下載 zip」只開啟本專案的 zip 下載網址", async ({ app, page }) => {
   await page.route(LATEST, (r) => r.fulfill({ json: release("v9.9.9") }));
-  await app.open({ version: "0.7.0" }, "/?view=settings&check=1"); // 從系統匣開啟時自動檢查
+  await app.open({ version: "0.7.0" }, "/?view=settings&check=1"); // 從系統匣開啟時自動切到備份與更新並檢查
+  await expect(page.getByRole("tab", { name: "備份與更新" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "下載 zip" }).click();
   expect(await app.calls(/open_project_url/)).toEqual([
     'open_project_url {"url":"https://github.com/Rainless1125/corner-shots/releases/download/v9.9.9/corner-shots-v9.9.9-windows.zip"}',
@@ -138,7 +142,8 @@ test("主視窗切換主題時,開啟中的設定視窗會即時同步", async (
 });
 
 test("釘選自訂變數:可設定姓名/電話/Email/地址與三組自訂文字,還原預設不會清空個人內容", async ({ app, page }) => {
-  await app.open({}, "/?view=settings");
+  await app.open({}, "/?view=settings&tab=vars");
+  await expect(page.getByRole("tab", { name: "釘選變數" })).toHaveAttribute("aria-selected", "true");
   const card = page.locator(".card", { has: page.getByRole("heading", { name: "釘選自訂變數", exact: true }) });
   await card.getByLabel(/MyName/).fill("王小明");
   await card.getByLabel(/MyPhone/).fill("0912-345-678");
@@ -161,4 +166,69 @@ test("釘選自訂變數:可設定姓名/電話/Email/地址與三組自訂文�
   expect(save).toContain('"customText01":"統編 12345678"');
   expect(save).toContain('"customText02":"第二組內容"');
   expect(save).toContain('"customText03":"第三組內容"');
+});
+
+test("設定分類頁籤:錄製快捷鍵中切換頁籤會自動恢復快捷鍵,並支援事件切換頁籤", async ({ app, page }) => {
+  await app.open({}, "/?view=settings");
+  await page.getByRole("tab", { name: "快捷鍵" }).click();
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "全域快捷鍵", exact: true }) });
+  await card.locator('input[role="switch"]').nth(0).click();
+  await card.getByRole("button", { name: "視窗快捷鍵" }).click();
+
+  // 錄製中直接切換到其他頁籤應自動呼叫 resume_hotkey
+  await page.getByRole("tab", { name: "一般" }).click();
+  expect(await app.calls(/hotkey/)).toEqual(["suspend_hotkey", "resume_hotkey"]);
+
+  // 收到 settings-tab 事件會切到對應頁籤
+  await app.emit("settings-tab", "vars");
+  await expect(page.getByRole("tab", { name: "釘選變數" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "釘選自訂變數", exact: true })).toBeVisible();
+});
+
+test("備份與還原:可匯出單檔備份,匯入前顯示確認並重新載入還原後的設定與衝突提示", async ({ app, page }) => {
+  await app.open(
+    {
+      pins: [{ id: 1, text: "常用文字", copiedMs: Date.now() }],
+      shortcuts: [{ id: 2, name: "專案", target: "C:\\proj", kind: "folder" }],
+      notes: [{ id: 3, text: "便條 1", updatedMs: Date.now() }],
+      saveDialogResult: "D:\\backup\\corner-shots-backup.json",
+      dialogResult: "D:\\backup\\corner-shots-backup.json",
+      importResult: {
+        pins: 4,
+        shortcuts: 2,
+        notes: 5,
+        hotkeyWarning: "Ctrl+Alt+KeyO 已被其他程式占用",
+        settings: {
+          pinVars: {
+            myName: "還原後姓名", myPhone: "", myEmail: "", myAddress: "",
+            customText01: "", customText02: "", customText03: "",
+          },
+        },
+      },
+    },
+    "/?view=settings&tab=backup",
+  );
+
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "備份與還原", exact: true }) });
+  await card.getByRole("button", { name: "匯出備份…" }).click();
+  expect(await app.calls(/export_backup/)).toEqual(['export_backup {"path":"D:\\\\backup\\\\corner-shots-backup.json"}']);
+  await expect(card.locator(".backup-msg.ok")).toContainText("已匯出備份(釘選 1 筆、捷徑 1 個、便條 1 張)");
+
+  // 點「匯入還原…」先出現確認列,按取消不匯入
+  await card.getByRole("button", { name: "匯入還原…" }).click();
+  await expect(card.locator(".backup-confirm")).toContainText("corner-shots-backup.json");
+  await card.getByRole("button", { name: "取消" }).click();
+  await expect(card.locator(".backup-confirm")).toHaveCount(0);
+  expect(await app.calls(/import_backup/)).toEqual([]);
+
+  // 再次選擇並按「確定還原」
+  await card.getByRole("button", { name: "匯入還原…" }).click();
+  await card.getByRole("button", { name: "確定還原" }).click();
+  expect(await app.calls(/import_backup/)).toEqual(['import_backup {"path":"D:\\\\backup\\\\corner-shots-backup.json"}']);
+  await expect(card.locator(".backup-msg.warn")).toContainText("已還原備份(釘選 4 筆、捷徑 2 個、便條 5 張)");
+  await expect(card.locator(".backup-msg.warn")).toContainText("Ctrl+Alt+KeyO 已被其他程式占用");
+
+  // 切到釘選變數頁籤確認設定已重新載入
+  await page.getByRole("tab", { name: "釘選變數" }).click();
+  await expect(page.getByLabel(/MyName/)).toHaveValue("還原後姓名");
 });

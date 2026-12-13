@@ -23,11 +23,12 @@ pub struct Note {
 }
 
 /// notes.json 的格式(id 每次啟動重新配發)
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Record {
-    text: String,
-    updated_ms: u64,
+pub(crate) struct NoteRecord {
+    pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) updated_ms: u64,
 }
 
 /// 給前端的列表項目:附上標題
@@ -60,7 +61,7 @@ impl NoteStore {
         let store = Arc::new(Self { items: Mutex::new(Vec::new()), next_id: AtomicU64::new(1) });
         let path = file();
         if let Ok(text) = fs::read_to_string(&path) {
-            match serde_json::from_str::<Vec<Record>>(&text) {
+            match serde_json::from_str::<Vec<NoteRecord>>(&text) {
                 Ok(records) => {
                     let mut items = store.items.lock().unwrap();
                     for r in records.into_iter().take(MAX_NOTES) {
@@ -81,18 +82,41 @@ impl NoteStore {
 
     /// 先寫暫存檔再取代,避免寫到一半造成檔案損毀。
     fn save(&self) -> Result<(), String> {
-        let records: Vec<Record> = self
-            .items
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|n| Record { text: n.text.clone(), updated_ms: n.updated_ms })
-            .collect();
+        let records = self.export_records();
         let path = file();
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
         fs::write(&tmp, text).map_err(|e| format!("無法儲存便條:{e}"))?;
         fs::rename(&tmp, &path).map_err(|e| format!("無法儲存便條:{e}"))
+    }
+
+    /// 匯出目前全部便條(供備份使用)
+    pub(crate) fn export_records(&self) -> Vec<NoteRecord> {
+        self.items
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|n| NoteRecord { text: n.text.clone(), updated_ms: n.updated_ms })
+            .collect()
+    }
+
+    /// 匯入備份時整批取代便條清單(依長度上限裁切、重新配發 id 並寫入 notes.json)
+    pub(crate) fn replace_all(&self, records: Vec<NoteRecord>) -> Result<usize, String> {
+        let count = {
+            let mut items = self.items.lock().unwrap();
+            items.clear();
+            for r in records.into_iter().take(MAX_NOTES) {
+                let text = notelogic::clamp_text(&r.text);
+                if notelogic::is_blank(&text) {
+                    continue;
+                }
+                let ts = if r.updated_ms > 0 { r.updated_ms } else { now_ms() };
+                items.push(Note { id: self.next_id.fetch_add(1, Ordering::Relaxed), text, updated_ms: ts });
+            }
+            items.len()
+        };
+        self.save()?;
+        Ok(count)
     }
 }
 

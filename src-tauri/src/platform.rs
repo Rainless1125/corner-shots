@@ -607,6 +607,7 @@ pub fn local_now() -> crate::cliplogic::LocalNow {
             weekday: (st.wDayOfWeek % 7) as u8,
             hour: st.wHour as u8,
             minute: st.wMinute as u8,
+            second: st.wSecond as u8,
         }
     }
 }
@@ -619,6 +620,7 @@ pub fn local_now() -> crate::cliplogic::LocalNow {
     let rem = secs.rem_euclid(86_400);
     let hour = (rem / 3600) as u8;
     let minute = ((rem % 3600) / 60) as u8;
+    let second = (rem % 60) as u8;
     // 1970-01-01 為星期四 (4)
     let weekday = ((days + 4).rem_euclid(7)) as u8;
     // Howard Hinnant civil_from_days
@@ -632,5 +634,5 @@ pub fn local_now() -> crate::cliplogic::LocalNow {
     let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
     let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
     let year = (y + if month <= 2 { 1 } else { 0 }) as u16;
-    crate::cliplogic::LocalNow { year, month, day, weekday, hour, minute }
+    crate::cliplogic::LocalNow { year, month, day, weekday, hour, minute, second }
 }
