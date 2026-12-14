@@ -6,23 +6,35 @@ import { loadTheme, resolveDark } from "./lib/theme";
 import {
   BEAUTIFY_PRESETS,
   BG_STYLES,
+  CROP_RATIOS,
   DEFAULT_BEAUTIFY,
   EDITOR_COLORS,
+  MIN_CROP_SIZE,
+  clampCropBox,
   computeFrameLayout,
+  fitCropToRatio,
   hasTextBg,
   hitTestAnnotation,
+  hitTestCropCorner,
   hitTestHandle,
+  isFullCrop,
   isMeaningfulAnnotation,
   nextStepNumber,
   normalizeBox,
+  normalizeCropDrag,
   renderComposition,
   resizeAnnotation,
+  resizeCropBox,
   snapLinePoint,
   snapRectEnd,
   translateAnnotation,
+  translateCropBox,
   type Annotation,
   type BeautifyConfig,
   type BgStyle,
+  type Box,
+  type CropCorner,
+  type CropRatioId,
   type HandleId,
   type StrokeSize,
   type ToolId,
@@ -35,6 +47,12 @@ interface EditorImageInfo {
   height: number;
 }
 
+interface EditorPalette {
+  id: number;
+  name: string;
+  colors: { hex: string; name: string; r: number; g: number; b: number }[];
+}
+
 interface TextDraft {
   /** null 表示新增文字標籤;數字表示編輯既有文字標註的索引 */
   editIndex: number | null;
@@ -45,18 +63,29 @@ interface TextDraft {
   value: string;
 }
 
+interface EditorSnapshot {
+  annotations: Annotation[];
+  crop: Box | null;
+}
+
 interface HistoryState {
-  past: Annotation[][];
-  present: Annotation[];
-  future: Annotation[][];
+  past: EditorSnapshot[];
+  present: EditorSnapshot;
+  future: EditorSnapshot[];
 }
 
 type TransformOp =
-  | { kind: "move"; index: number; startX: number; startY: number; origin: Annotation; before: Annotation[]; changed: boolean }
-  | { kind: "resize"; index: number; handle: HandleId; origin: Annotation; before: Annotation[]; changed: boolean };
+  | { kind: "move"; index: number; startX: number; startY: number; origin: Annotation; before: EditorSnapshot; changed: boolean }
+  | { kind: "resize"; index: number; handle: HandleId; origin: Annotation; before: EditorSnapshot; changed: boolean };
+
+type CropOp =
+  | { kind: "resize"; corner: CropCorner; origin: Box }
+  | { kind: "move"; startX: number; startY: number; origin: Box }
+  | { kind: "draw"; startX: number; startY: number };
 
 const MAX_HISTORY = 60;
-const EMPTY_HISTORY: HistoryState = { past: [], present: [], future: [] };
+const EMPTY_SNAPSHOT: EditorSnapshot = { annotations: [], crop: null };
+const EMPTY_HISTORY: HistoryState = { past: [], present: EMPTY_SNAPSHOT, future: [] };
 const BEAUTIFY_KEY = "corner-shots.editor.beautify";
 const TEXT_BG_KEY = "corner-shots.editor.textBg";
 
@@ -110,6 +139,12 @@ function sameAnnotation(a: Annotation, b: Annotation): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function sameBox(a: Box | null, b: Box | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
   { id: "select", label: "選取", key: "V", hint: "選取並拖曳移動、縮放、改色或刪除單一標註；雙擊文字可修改" },
   { id: "rect", label: "框選", key: "1", hint: "畫重點方框 (按住 Shift 畫正方形)" },
@@ -117,7 +152,9 @@ const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
   { id: "mosaic", label: "馬賽克", key: "3", hint: "框選遮蔽敏感資訊" },
   { id: "step", label: "編號", key: "4", hint: "點擊依序加上 ① ② ③ 步驟標記" },
   { id: "highlight", label: "螢光", key: "5", hint: "半透明螢光標記文字或欄位" },
-  { id: "text", label: "文字", key: "6", hint: "點擊畫面加上醒目文字標籤" },
+  { id: "text", label: "文字", key: "6", hint: "點擊畫面加上文字標籤 (可切換底色／純字)" },
+  { id: "spotlight", label: "聚光", key: "7", hint: "框選聚焦區域，自動壓暗周圍突顯重點 (可畫多區)" },
+  { id: "crop", label: "裁切", key: "C", hint: "非破壞性裁切圖片，支援自由或 16:9 / 4:3 / 1:1 比例" },
 ];
 
 const SIZES: { id: StrokeSize; label: string }[] = [
@@ -131,17 +168,17 @@ function ToolIcon({ id }: { id: ToolId }) {
   switch (id) {
     case "select":
       return (
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <path d="M3.5 2.5L12.5 8l-4 .9-1.7 4.1z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
         </svg>
       );
     case "rect":
-      return <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.6" {...p} /></svg>;
+      return <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.6" {...p} /></svg>;
     case "arrow":
-      return <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 13L12.5 3.5M7 3.5h5.5V9" {...p} /></svg>;
+      return <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 13L12.5 3.5M7 3.5h5.5V9" {...p} /></svg>;
     case "mosaic":
       return (
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <rect x="2.5" y="2.5" width="3.7" height="3.7" fill="currentColor" opacity="0.9" />
           <rect x="6.2" y="2.5" width="3.6" height="3.7" fill="currentColor" opacity="0.35" />
           <rect x="9.8" y="2.5" width="3.7" height="3.7" fill="currentColor" opacity="0.7" />
@@ -155,20 +192,33 @@ function ToolIcon({ id }: { id: ToolId }) {
       );
     case "step":
       return (
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <circle cx="8" cy="8" r="5.8" {...p} />
           <path d="M8 5.2v5.6M6.8 6.4L8 5.2" {...p} />
         </svg>
       );
     case "highlight":
       return (
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <rect x="2" y="5.2" width="12" height="5.6" rx="1.8" fill="currentColor" opacity="0.38" />
           <path d="M3.5 8h9" {...p} />
         </svg>
       );
+    case "spotlight":
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M2 2h12v12H2zM5 5v6h6V5z" fill="currentColor" fillRule="evenodd" opacity="0.55" />
+          <rect x="5" y="5" width="6" height="6" rx="1" {...p} />
+        </svg>
+      );
     case "text":
-      return <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.5 4h9M8 4v8.5M6 12.5h4" {...p} /></svg>;
+      return <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 4h9M8 4v8.5M6 12.5h4" {...p} /></svg>;
+    case "crop":
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M4.5 2v9.5H14M2 4.5h9.5V14" {...p} />
+        </svg>
+      );
   }
 }
 
@@ -183,11 +233,19 @@ export default function Editor() {
   const [textBg, setTextBg] = useState<boolean>(loadTextBg);
   const [beautify, setBeautify] = useState<BeautifyConfig>(loadBeautify);
 
+  const [palettes, setPalettes] = useState<EditorPalette[]>([]);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [selectCursor, setSelectCursor] = useState<string>("default");
+
+  // 裁切互動暫存狀態(進入裁切工具時啟用)
+  const [cropDraft, setCropDraft] = useState<Box | null>(null);
+  const [cropRatio, setCropRatio] = useState<CropRatioId>("free");
+  const [cropCursor, setCropCursor] = useState<string>("crosshair");
 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -196,10 +254,14 @@ export default function Editor() {
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const transformRef = useRef<TransformOp | null>(null);
+  const cropOpRef = useRef<CropOp | null>(null);
+  const prevToolRef = useRef<ToolId>("rect");
   const textInputRef = useRef<HTMLTextAreaElement>(null);
+  const paletteWrapRef = useRef<HTMLDivElement>(null);
   const statusTimerRef = useRef<number>();
 
-  const annotations = history.present;
+  const annotations = history.present.annotations;
+  const crop = history.present.crop;
 
   const flashStatus = useCallback((kind: "ok" | "error", text: string) => {
     setStatus({ kind, text });
@@ -229,6 +291,31 @@ export default function Editor() {
     };
   }, []);
 
+  // 連動主視窗「常用色票庫」(data/palettes.json),隨時取用公司/客戶品牌色
+  const reloadPalettes = useCallback(() => {
+    invoke<EditorPalette[]>("list_palettes")
+      .then((list) => setPalettes(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    reloadPalettes();
+    const un = listen("palettes-changed", () => reloadPalettes());
+    return () => { un.then((f) => f()); };
+  }, [reloadPalettes]);
+
+  // 點擊色票庫浮窗外部自動收起
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (paletteWrapRef.current && !paletteWrapRef.current.contains(e.target as Node)) {
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [paletteOpen]);
+
   // 載入原圖資訊與監聽切換新圖事件
   const acceptNewImage = useCallback((next: EditorImageInfo | null) => {
     setInfo(next);
@@ -236,6 +323,9 @@ export default function Editor() {
     setSelectedIdx(null);
     setDraft(null);
     setTextDraft(null);
+    setCropDraft(null);
+    setCropRatio("free");
+    setTool((t) => (t === "crop" ? "rect" : t));
     setLoadError(null);
     setStatus(null);
   }, []);
@@ -267,30 +357,60 @@ export default function Editor() {
 
   const imgW = loadedImg?.naturalWidth || info?.width || 1;
   const imgH = loadedImg?.naturalHeight || info?.height || 1;
-  const layout = useMemo(() => computeFrameLayout(imgW, imgH, beautify), [imgW, imgH, beautify]);
+  const activeCrop = useMemo(() => clampCropBox(crop, imgW, imgH), [crop, imgW, imgH]);
+  const isCropping = tool === "crop" && cropDraft !== null;
+  const layout = useMemo(
+    () =>
+      isCropping
+        ? computeFrameLayout(imgW, imgH, DEFAULT_BEAUTIFY)
+        : computeFrameLayout(activeCrop.w, activeCrop.h, beautify),
+    [isCropping, imgW, imgH, activeCrop.w, activeCrop.h, beautify],
+  );
   const nextStep = useMemo(() => nextStepNumber(annotations), [annotations]);
 
   const validSelected = selectedIdx !== null && selectedIdx >= 0 && selectedIdx < annotations.length ? selectedIdx : null;
   const selectedItem = validSelected !== null ? annotations[validSelected] : null;
+  const isCustomColor = !EDITOR_COLORS.some((c) => c.hex.toUpperCase() === color.toUpperCase());
+  const totalSavedColors = useMemo(() => palettes.reduce((sum, p) => sum + p.colors.length, 0), [palettes]);
 
-  // 每次標註、選取狀態、拖曳草稿或簡報美化參數變動時即時重繪畫布
+  // 每次標註、裁切、選取狀態、拖曳草稿或簡報美化參數變動時即時重繪畫布
   useEffect(() => {
     const out = outCanvasRef.current;
     if (!out || !loadedImg) return;
     if (!workCanvasRef.current) workCanvasRef.current = document.createElement("canvas");
-    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, annotations, draft, beautify, validSelected);
-  }, [loadedImg, imgW, imgH, annotations, draft, beautify, validSelected]);
+    renderComposition(
+      out,
+      workCanvasRef.current,
+      loadedImg,
+      imgW,
+      imgH,
+      annotations,
+      draft,
+      beautify,
+      isCropping ? null : validSelected,
+      crop,
+      isCropping ? cropDraft : null,
+    );
+  }, [loadedImg, imgW, imgH, annotations, draft, beautify, validSelected, crop, isCropping, cropDraft]);
 
   const textOpen = textDraft !== null;
   useLayoutEffect(() => {
     if (textOpen) textInputRef.current?.focus();
   }, [textOpen]);
 
-  // 推入一筆新的歷史快照(供復原/重做)
-  const commitHistory = useCallback((nextPresent: Annotation[]) => {
+  // 推入一筆新的歷史快照(同時記錄標註與裁切框,供復原/重做)
+  const commitSnapshot = useCallback((nextPresent: EditorSnapshot) => {
     setHistory((h) => ({
       past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
       present: nextPresent,
+      future: [],
+    }));
+  }, []);
+
+  const commitAnnotations = useCallback((nextAnnotations: Annotation[]) => {
+    setHistory((h) => ({
+      past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+      present: { ...h.present, annotations: nextAnnotations },
       future: [],
     }));
   }, []);
@@ -320,13 +440,59 @@ export default function Editor() {
   };
 
   const selectTool = useCallback((next: ToolId) => {
+    setPaletteOpen(false);
+    if (next === "crop") {
+      if (tool !== "crop") prevToolRef.current = tool;
+      setSelectedIdx(null);
+      setTextDraft(null);
+      setDraft(null);
+      setCropDraft(clampCropBox(crop, imgW, imgH));
+      setTool("crop");
+      return;
+    }
+    if (tool === "crop") {
+      cropOpRef.current = null;
+      setCropDraft(null);
+    }
     setTool(next);
     if (next !== "select") setSelectedIdx(null);
     if (next === "text") setTextBg(loadTextBg());
     if (next === "highlight") {
       setColor((c) => (c === "#18181B" || c === "#FFFFFF" ? "#FACC15" : c));
     }
+  }, [tool, crop, imgW, imgH]);
+
+  const applyCrop = useCallback(() => {
+    if (!cropDraft) return;
+    const clamped = clampCropBox(cropDraft, imgW, imgH);
+    const nextCrop = isFullCrop(clamped, imgW, imgH) ? null : clamped;
+    cropOpRef.current = null;
+    setCropDraft(null);
+    setTool(prevToolRef.current === "crop" ? "rect" : prevToolRef.current);
+    if (!sameBox(crop, nextCrop)) {
+      commitSnapshot({ annotations, crop: nextCrop });
+      flashStatus("ok", nextCrop ? `已裁切為 ${nextCrop.w} × ${nextCrop.h}` : "已恢復為完整原圖");
+    }
+  }, [cropDraft, imgW, imgH, crop, annotations, commitSnapshot, flashStatus]);
+
+  const cancelCrop = useCallback(() => {
+    cropOpRef.current = null;
+    setCropDraft(null);
+    setTool(prevToolRef.current === "crop" ? "rect" : prevToolRef.current);
   }, []);
+
+  const resetCropDraft = useCallback(() => {
+    setCropRatio("free");
+    setCropDraft({ x: 0, y: 0, w: imgW, h: imgH });
+  }, [imgW, imgH]);
+
+  const chooseCropRatio = (id: CropRatioId) => {
+    setCropRatio(id);
+    const entry = CROP_RATIOS.find((r) => r.id === id);
+    if (entry?.ratio && cropDraft) {
+      setCropDraft(fitCropToRatio(imgW, imgH, entry.ratio, cropDraft));
+    }
+  };
 
   const chooseColor = (hex: string) => {
     setColor(hex);
@@ -334,7 +500,7 @@ export default function Editor() {
       const cur = annotations[validSelected];
       if ("color" in cur && cur.color !== hex) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, color: hex } : a));
-        commitHistory(next);
+        commitAnnotations(next);
       }
     }
   };
@@ -345,7 +511,7 @@ export default function Editor() {
       const cur = annotations[validSelected];
       if ("size" in cur && cur.size !== s) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, size: s } : a));
-        commitHistory(next);
+        commitAnnotations(next);
       }
     }
   };
@@ -357,7 +523,7 @@ export default function Editor() {
       const cur = annotations[validSelected];
       if (cur.kind === "text" && hasTextBg(cur) !== bg) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, bg } : a));
-        commitHistory(next);
+        commitAnnotations(next);
       }
     }
   };
@@ -366,7 +532,7 @@ export default function Editor() {
     if (!isMeaningfulAnnotation(a, layout.scale)) return;
     setHistory((h) => ({
       past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
-      present: [...h.present, a],
+      present: { ...h.present, annotations: [...h.present.annotations, a] },
       future: [],
     }));
   }, [layout.scale]);
@@ -382,49 +548,54 @@ export default function Editor() {
       if (!trimmed) {
         // 清空內容等同刪除這筆文字標籤
         const next = annotations.filter((_, i) => i !== editIdx);
-        commitHistory(next);
+        commitAnnotations(next);
         setSelectedIdx(null);
         return next;
       }
       if (trimmed === cur.text && hasTextBg(cur) === textBg) return annotations;
       const next = annotations.map((a, i) => (i === editIdx ? { ...cur, text: trimmed, bg: textBg } : a));
-      commitHistory(next);
+      commitAnnotations(next);
       return next;
     }
     if (!trimmed) return annotations;
     const item: Annotation = { kind: "text", x: textDraft.imgX, y: textDraft.imgY, text: trimmed, color, size, bg: textBg };
     const next = [...annotations, item];
-    commitHistory(next);
+    commitAnnotations(next);
     return next;
-  }, [textDraft, annotations, color, size, textBg, commitHistory]);
+  }, [textDraft, annotations, color, size, textBg, commitAnnotations]);
 
   const deleteSelected = useCallback(() => {
     if (validSelected === null) return;
     const next = annotations.filter((_, i) => i !== validSelected);
-    commitHistory(next);
+    commitAnnotations(next);
     setSelectedIdx(null);
-  }, [validSelected, annotations, commitHistory]);
+  }, [validSelected, annotations, commitAnnotations]);
 
   const undo = useCallback(() => {
     setTextDraft(null);
+    if (tool === "crop") {
+      cropOpRef.current = null;
+      setCropDraft(null);
+      setTool(prevToolRef.current === "crop" ? "rect" : prevToolRef.current);
+    }
     setHistory((h) => {
       if (h.past.length === 0) return h;
       const prev = h.past[h.past.length - 1];
-      setSelectedIdx((idx) => (idx !== null && idx < prev.length ? idx : null));
+      setSelectedIdx((idx) => (idx !== null && idx < prev.annotations.length ? idx : null));
       return {
         past: h.past.slice(0, -1),
         present: prev,
         future: [h.present, ...h.future.slice(0, MAX_HISTORY - 1)],
       };
     });
-  }, []);
+  }, [tool]);
 
   const redo = useCallback(() => {
     setTextDraft(null);
     setHistory((h) => {
       if (h.future.length === 0) return h;
       const next = h.future[0];
-      setSelectedIdx((idx) => (idx !== null && idx < next.length ? idx : null));
+      setSelectedIdx((idx) => (idx !== null && idx < next.annotations.length ? idx : null));
       return {
         past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
         present: next,
@@ -437,24 +608,38 @@ export default function Editor() {
     setTextDraft(null);
     setDraft(null);
     setSelectedIdx(null);
-    if (annotations.length > 0) commitHistory([]);
+    if (annotations.length > 0 || crop !== null) commitSnapshot(EMPTY_SNAPSHOT);
   };
 
   const measureCtx = () => workCanvasRef.current?.getContext("2d") ?? null;
 
-  // 將滑鼠座標換算回原圖像素座標(自動扣除簡報留白與 CSS 縮放)
+  // 將滑鼠座標換算回原圖像素座標(自動扣除簡報留白、裁切偏移與 CSS 縮放)
   const pointerToImage = (e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = outCanvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     const outX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * canvas.width;
     const outY = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * canvas.height;
+    const leftPct = Math.max(4, Math.min(82, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100));
+    const topPct = Math.max(4, Math.min(84, ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100));
+    if (isCropping) {
+      return {
+        x: Math.max(0, Math.min(imgW, outX)),
+        y: Math.max(0, Math.min(imgH, outY)),
+        leftPct,
+        topPct,
+      };
+    }
+    const vx = outX - layout.imgX + activeCrop.x;
+    const vy = outY - layout.imgY + activeCrop.y;
     return {
-      x: Math.max(0, Math.min(imgW, outX - layout.imgX)),
-      y: Math.max(0, Math.min(imgH, outY - layout.imgY)),
-      leftPct: Math.max(4, Math.min(82, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100)),
-      topPct: Math.max(4, Math.min(84, ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100)),
+      x: Math.max(activeCrop.x, Math.min(activeCrop.x + activeCrop.w, vx)),
+      y: Math.max(activeCrop.y, Math.min(activeCrop.y + activeCrop.h, vy)),
+      leftPct,
+      topPct,
     };
   };
+
+  const currentCropRatioNum = CROP_RATIOS.find((r) => r.id === cropRatio)?.ratio ?? null;
 
   const buildDragAnnotation = (x1: number, y1: number, x2: number, y2: number, shift: boolean): Annotation | null => {
     if (tool === "arrow") {
@@ -469,11 +654,12 @@ export default function Editor() {
         size,
       };
     }
-    if (tool === "rect" || tool === "mosaic" || tool === "highlight") {
-      const end = tool === "rect" ? snapRectEnd(x1, y1, x2, y2, shift) : { x: x2, y: y2 };
+    if (tool === "rect" || tool === "mosaic" || tool === "highlight" || tool === "spotlight") {
+      const end = tool === "rect" || tool === "spotlight" ? snapRectEnd(x1, y1, x2, y2, shift) : { x: x2, y: y2 };
       const box = normalizeBox(x1, y1, end.x, end.y, imgW, imgH);
       if (tool === "rect") return { kind: "rect", ...box, color, size };
       if (tool === "mosaic") return { kind: "mosaic", ...box, size };
+      if (tool === "spotlight") return { kind: "spotlight", ...box };
       return { kind: "highlight", ...box, color };
     }
     return null;
@@ -481,8 +667,28 @@ export default function Editor() {
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || !loadedImg) return;
+    setPaletteOpen(false);
     if (textDraft) commitTextDraft();
     const pt = pointerToImage(e);
+
+    if (isCropping && cropDraft) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const corner = hitTestCropCorner(cropDraft, pt.x, pt.y, layout.scale);
+      if (corner) {
+        cropOpRef.current = { kind: "resize", corner, origin: cropDraft };
+        return;
+      }
+      const inside =
+        !isFullCrop(cropDraft, imgW, imgH) &&
+        pt.x >= cropDraft.x && pt.x <= cropDraft.x + cropDraft.w &&
+        pt.y >= cropDraft.y && pt.y <= cropDraft.y + cropDraft.h;
+      if (inside) {
+        cropOpRef.current = { kind: "move", startX: pt.x, startY: pt.y, origin: cropDraft };
+        return;
+      }
+      cropOpRef.current = { kind: "draw", startX: pt.x, startY: pt.y };
+      return;
+    }
 
     if (tool === "select") {
       // 1. 優先檢查目前選中物件的控制點(調整大小/箭頭端點)
@@ -496,7 +702,7 @@ export default function Editor() {
             index: validSelected,
             handle,
             origin: sel,
-            before: annotations,
+            before: history.present,
             changed: false,
           };
           return;
@@ -515,7 +721,7 @@ export default function Editor() {
           startX: pt.x,
           startY: pt.y,
           origin: target,
-          before: annotations,
+          before: history.present,
           changed: false,
         };
       } else {
@@ -542,6 +748,33 @@ export default function Editor() {
     if (!loadedImg) return;
     const pt = pointerToImage(e);
 
+    // 裁切模式互動
+    if (isCropping && cropDraft) {
+      const cop = cropOpRef.current;
+      if (cop) {
+        if (cop.kind === "resize") {
+          setCropDraft(resizeCropBox(cop.origin, cop.corner, pt.x, pt.y, imgW, imgH, currentCropRatioNum));
+        } else if (cop.kind === "move") {
+          setCropDraft(translateCropBox(cop.origin, pt.x - cop.startX, pt.y - cop.startY, imgW, imgH));
+        } else {
+          const next = normalizeCropDrag(cop.startX, cop.startY, pt.x, pt.y, imgW, imgH, currentCropRatioNum);
+          if (next.w >= MIN_CROP_SIZE && next.h >= MIN_CROP_SIZE) setCropDraft(next);
+        }
+        return;
+      }
+      const corner = hitTestCropCorner(cropDraft, pt.x, pt.y, layout.scale);
+      if (corner) {
+        setCropCursor(cursorForHandle(corner));
+        return;
+      }
+      const inside =
+        !isFullCrop(cropDraft, imgW, imgH) &&
+        pt.x >= cropDraft.x && pt.x <= cropDraft.x + cropDraft.w &&
+        pt.y >= cropDraft.y && pt.y <= cropDraft.y + cropDraft.h;
+      setCropCursor(inside ? "move" : "crosshair");
+      return;
+    }
+
     // 選取模式中正在拖曳移動或調整大小
     const op = transformRef.current;
     if (op) {
@@ -552,7 +785,10 @@ export default function Editor() {
       if (!sameAnnotation(op.origin, updated)) op.changed = true;
       setHistory((h) => ({
         ...h,
-        present: op.before.map((item, i) => (i === op.index ? updated : item)),
+        present: {
+          ...op.before,
+          annotations: op.before.annotations.map((item, i) => (i === op.index ? updated : item)),
+        },
       }));
       return;
     }
@@ -577,6 +813,14 @@ export default function Editor() {
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (cropOpRef.current) {
+      cropOpRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      return;
+    }
+
     const op = transformRef.current;
     if (op) {
       transformRef.current = null;
@@ -631,16 +875,30 @@ export default function Editor() {
     if (!out || !loadedImg) return null;
     // 若使用者正輸入文字尚未按確定,匯出前自動納入
     const finalList = textDraft ? commitTextDraft() : annotations;
+    const exportCrop =
+      isCropping && cropDraft
+        ? (isFullCrop(cropDraft, imgW, imgH) ? null : clampCropBox(cropDraft, imgW, imgH))
+        : crop;
     if (!workCanvasRef.current) workCanvasRef.current = document.createElement("canvas");
-    // 匯出時 selectedIndex 一律傳 null,避免把藍色選取框印進成品
-    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify, null);
+    // 匯出時 selectedIndex 與 cropOverlay 一律傳 null,避免把輔助線印進成品
+    renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify, null, exportCrop, null);
     const url = out.toDataURL("image/png");
-    // 立即把畫布預覽上的選取框補繪回來
-    if (validSelected !== null && validSelected < finalList.length) {
-      renderComposition(out, workCanvasRef.current, loadedImg, imgW, imgH, finalList, null, beautify, validSelected);
-    }
+    // 立即把畫布預覽還原
+    renderComposition(
+      out,
+      workCanvasRef.current,
+      loadedImg,
+      imgW,
+      imgH,
+      finalList,
+      null,
+      beautify,
+      isCropping ? null : (validSelected !== null && validSelected < finalList.length ? validSelected : null),
+      crop,
+      isCropping ? cropDraft : null,
+    );
     return url;
-  }, [loadedImg, textDraft, commitTextDraft, annotations, imgW, imgH, beautify, validSelected]);
+  }, [loadedImg, textDraft, commitTextDraft, annotations, isCropping, cropDraft, imgW, imgH, crop, beautify, validSelected]);
 
   const copyImage = useCallback(async () => {
     if (busy) return;
@@ -696,7 +954,7 @@ export default function Editor() {
     }
   }, [busy, exportPngBase64, flashStatus]);
 
-  // 快捷鍵:V/1~6 切工具、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調
+  // 快捷鍵:V/1~7/C 切工具、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調、裁切 Enter/Esc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -711,6 +969,8 @@ export default function Editor() {
         if (k === "s") { e.preventDefault(); void saveAs(); return; }
       }
       if (!mod && !e.altKey) {
+        if (isCropping && e.key === "Enter") { e.preventDefault(); applyCrop(); return; }
+        if (isCropping && e.key === "Escape") { e.preventDefault(); cancelCrop(); return; }
         const upper = e.key.toUpperCase();
         const matched = TOOLS.find((t) => t.key === upper);
         if (matched) { selectTool(matched.id); return; }
@@ -727,11 +987,12 @@ export default function Editor() {
           const cur = annotations[validSelected];
           const moved = translateAnnotation(cur, dx, dy, imgW, imgH, layout.scale, measureCtx());
           if (!sameAnnotation(cur, moved)) {
-            commitHistory(annotations.map((a, i) => (i === validSelected ? moved : a)));
+            commitAnnotations(annotations.map((a, i) => (i === validSelected ? moved : a)));
           }
           return;
         }
         if (e.key === "Escape") {
+          setPaletteOpen(false);
           dragStartRef.current = null;
           transformRef.current = null;
           setDraft(null);
@@ -741,7 +1002,7 @@ export default function Editor() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, copyImage, saveAs, selectTool, validSelected, deleteSelected, annotations, imgW, imgH, layout.scale, commitHistory]);
+  }, [undo, redo, copyImage, saveAs, selectTool, validSelected, deleteSelected, annotations, imgW, imgH, layout.scale, commitAnnotations, isCropping, applyCrop, cancelCrop]);
 
   const activePresetDesc = BEAUTIFY_PRESETS.find((p) => p.id === beautify.preset)?.desc ?? "已自訂簡報外框參數";
 
@@ -771,14 +1032,64 @@ export default function Editor() {
             <button
               key={c.hex}
               type="button"
-              className={`ed-swatch ${color === c.hex ? "on" : ""}`}
+              className={`ed-swatch ${color.toUpperCase() === c.hex ? "on" : ""}`}
               style={{ background: c.hex }}
               title={c.label}
               aria-label={c.label}
-              aria-pressed={color === c.hex}
+              aria-pressed={color.toUpperCase() === c.hex}
               onClick={() => chooseColor(c.hex)}
             />
           ))}
+          <div className="ed-palette-wrap" ref={paletteWrapRef}>
+            <button
+              type="button"
+              className={`ed-palette-btn ${isCustomColor || paletteOpen ? "on" : ""}`}
+              aria-label="常用色票庫"
+              aria-expanded={paletteOpen}
+              title={totalSavedColors > 0 ? `從常用色票庫選色 (${totalSavedColors} 色)` : "從常用色票庫選色"}
+              onClick={() => setPaletteOpen((v) => !v)}
+            >
+              {isCustomColor ? (
+                <span className="ed-palette-dot" style={{ background: color }} aria-hidden="true" />
+              ) : (
+                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                  <circle cx="5.2" cy="5.5" r="2" fill="#EF4444" />
+                  <circle cx="10.8" cy="5.5" r="2" fill="#3B82F6" />
+                  <circle cx="8" cy="10.8" r="2" fill="#22C55E" />
+                </svg>
+              )}
+            </button>
+            {paletteOpen && (
+              <div className="ed-palette-pop" role="dialog" aria-label="常用色票庫選色">
+                <div className="ed-palette-pop-head">常用色票庫</div>
+                {totalSavedColors === 0 ? (
+                  <p className="ed-palette-empty">尚未收藏色票，可於主視窗「工具 → 螢幕取色」建立公司或客戶品牌色。</p>
+                ) : (
+                  <div className="ed-palette-groups">
+                    {palettes.filter((p) => p.colors.length > 0).map((p) => (
+                      <div key={p.id} className="ed-palette-group">
+                        <div className="ed-palette-gname">{p.name}</div>
+                        <div className="ed-palette-list">
+                          {p.colors.map((sw) => (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              className={`ed-palette-chip ${color.toUpperCase() === sw.hex.toUpperCase() ? "on" : ""}`}
+                              title={`${sw.name ? `${sw.name} ` : ""}${sw.hex}`}
+                              onClick={() => { chooseColor(sw.hex); setPaletteOpen(false); }}
+                            >
+                              <span className="ed-palette-chip-dot" style={{ background: sw.hex }} aria-hidden="true" />
+                              <span>{sw.name || sw.hex}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="ed-group ed-sizes" role="radiogroup" aria-label="線條與字級大小">
@@ -832,7 +1143,7 @@ export default function Editor() {
           )}
           <button type="button" className="ed-btn" onClick={undo} disabled={history.past.length === 0} title="復原 (Ctrl+Z)">復原</button>
           <button type="button" className="ed-btn" onClick={redo} disabled={history.future.length === 0} title="重做 (Ctrl+Y)">重做</button>
-          <button type="button" className="ed-btn" onClick={clearAll} disabled={annotations.length === 0 && !textDraft} title="清除全部標註">清除</button>
+          <button type="button" className="ed-btn" onClick={clearAll} disabled={annotations.length === 0 && !textDraft && crop === null} title="清除全部標註與裁切">清除</button>
         </div>
       </header>
 
@@ -849,7 +1160,7 @@ export default function Editor() {
               <canvas
                 ref={outCanvasRef}
                 className={`ed-canvas tool-${tool}`}
-                style={tool === "select" ? { cursor: selectCursor } : undefined}
+                style={tool === "select" ? { cursor: selectCursor } : isCropping ? { cursor: cropCursor } : undefined}
                 onMouseDown={(e) => { if (tool === "text") e.preventDefault(); }}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
@@ -885,6 +1196,29 @@ export default function Editor() {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {isCropping && cropDraft && (
+            <div className="ed-crop-bar" role="toolbar" aria-label="裁切選項">
+              <div className="ed-group ed-sizes" role="radiogroup" aria-label="裁切比例">
+                {CROP_RATIOS.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={cropRatio === r.id}
+                    className={cropRatio === r.id ? "on" : ""}
+                    onClick={() => chooseCropRatio(r.id)}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <span className="ed-crop-dim">{Math.round(cropDraft.w)} × {Math.round(cropDraft.h)}</span>
+              <button type="button" className="ed-btn" onClick={resetCropDraft} title="恢復成完整原圖範圍">重設</button>
+              <button type="button" className="ed-btn" onClick={cancelCrop} title="取消裁切 (Esc)">取消</button>
+              <button type="button" className="ed-btn primary" onClick={applyCrop} title="套用裁切 (Enter)">套用裁切</button>
             </div>
           )}
         </div>
@@ -969,6 +1303,7 @@ export default function Editor() {
       <footer className="ed-foot">
         <div className="ed-meta">
           {info && <span>{info.name} · 輸出 {layout.outW} × {layout.outH}</span>}
+          {crop && <span className="ed-count">已裁切</span>}
           {annotations.length > 0 && <span className="ed-count">已標註 {annotations.length} 處</span>}
           {selectedItem && (
             <span className="ed-sel-hint">

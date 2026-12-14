@@ -3,11 +3,24 @@
  * 所有座標皆儲存在「原圖像素空間」，確保切換外框、圓角、留白或背景時標註完全不會位移。
  */
 
-export type ToolId = "select" | "rect" | "arrow" | "mosaic" | "step" | "highlight" | "text";
+import { parseHex, relativeLuminance } from "./colorPalette.ts";
+
+export type ToolId = "select" | "rect" | "arrow" | "mosaic" | "step" | "highlight" | "spotlight" | "text" | "crop";
 export type StrokeSize = "sm" | "md" | "lg";
 export type BgStyle = "transparent" | "white" | "soft-gray" | "slate-blue" | "warm-sunset" | "midnight";
 export type PresetId = "none" | "white-card" | "float-alpha" | "biz-blue" | "dark-card" | "custom";
 export type HandleId = "nw" | "ne" | "sw" | "se" | "start" | "end";
+export type CropCorner = "nw" | "ne" | "sw" | "se";
+export type CropRatioId = "free" | "16:9" | "4:3" | "1:1";
+
+export const CROP_RATIOS: { id: CropRatioId; label: string; ratio: number | null }[] = [
+  { id: "free", label: "自由", ratio: null },
+  { id: "16:9", label: "16:9", ratio: 16 / 9 },
+  { id: "4:3", label: "4:3", ratio: 4 / 3 },
+  { id: "1:1", label: "1:1", ratio: 1 },
+];
+
+export const MIN_CROP_SIZE = 24;
 
 export interface BeautifyConfig {
   preset: PresetId;
@@ -27,6 +40,7 @@ export type Annotation =
   | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; size: StrokeSize }
   | { kind: "mosaic"; x: number; y: number; w: number; h: number; size: StrokeSize }
   | { kind: "highlight"; x: number; y: number; w: number; h: number; color: string }
+  | { kind: "spotlight"; x: number; y: number; w: number; h: number }
   | { kind: "step"; x: number; y: number; num: number; color: string; size: StrokeSize }
   | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize; bg?: boolean };
 
@@ -173,6 +187,7 @@ export function isMeaningfulAnnotation(a: Annotation, scale: number): boolean {
     case "rect":
     case "mosaic":
     case "highlight":
+    case "spotlight":
       return Math.max(a.w, a.h) >= minDrag && a.w >= 2 && a.h >= 2;
     case "arrow":
       return Math.hypot(a.x2 - a.x1, a.y2 - a.y1) >= 8 * scale;
@@ -190,6 +205,134 @@ export function nextStepNumber(annotations: readonly Annotation[]): number {
     if (a.kind === "step" && a.num > max) max = a.num;
   }
   return max + 1;
+}
+
+/** 驗證並將裁切框限制在原圖像素範圍內 */
+export function clampCropBox(crop: Box | null, imgW: number, imgH: number): Box {
+  if (!crop) return { x: 0, y: 0, w: imgW, h: imgH };
+  const minW = Math.min(MIN_CROP_SIZE, imgW);
+  const minH = Math.min(MIN_CROP_SIZE, imgH);
+  const w = clamp(Math.round(crop.w), minW, imgW);
+  const h = clamp(Math.round(crop.h), minH, imgH);
+  const x = clamp(Math.round(crop.x), 0, Math.max(0, imgW - w));
+  const y = clamp(Math.round(crop.y), 0, Math.max(0, imgH - h));
+  return { x, y, w, h };
+}
+
+/** 檢查裁切框是否等同整張原圖(不需套用裁切) */
+export function isFullCrop(crop: Box | null, imgW: number, imgH: number): boolean {
+  if (!crop) return true;
+  return crop.x <= 1 && crop.y <= 1 && crop.w >= imgW - 2 && crop.h >= imgH - 2;
+}
+
+/** 依指定長寬比在目前框(或整張原圖)內置中裁出最大裁切框 */
+export function fitCropToRatio(imgW: number, imgH: number, ratio: number, within?: Box | null): Box {
+  const base = within ? clampCropBox(within, imgW, imgH) : { x: 0, y: 0, w: imgW, h: imgH };
+  let w = base.w;
+  let h = w / ratio;
+  if (h > base.h) {
+    h = base.h;
+    w = h * ratio;
+  }
+  const rw = Math.max(Math.min(MIN_CROP_SIZE, imgW), Math.round(w));
+  const rh = Math.max(Math.min(MIN_CROP_SIZE, imgH), Math.round(h));
+  const cx = base.x + base.w / 2;
+  const cy = base.y + base.h / 2;
+  return clampCropBox({ x: Math.round(cx - rw / 2), y: Math.round(cy - rh / 2), w: rw, h: rh }, imgW, imgH);
+}
+
+/** 從錨點拖曳裁切框(若鎖定比例則自動計算並限制在原圖範圍內) */
+export function normalizeCropDrag(
+  anchorX: number,
+  anchorY: number,
+  curX: number,
+  curY: number,
+  imgW: number,
+  imgH: number,
+  ratio: number | null,
+): Box {
+  const ax = clamp(anchorX, 0, imgW);
+  const ay = clamp(anchorY, 0, imgH);
+  const cx = clamp(curX, 0, imgW);
+  const cy = clamp(curY, 0, imgH);
+  if (!ratio) {
+    return normalizeBox(ax, ay, cx, cy, imgW, imgH);
+  }
+  const dirX = cx < ax ? -1 : 1;
+  const dirY = cy < ay ? -1 : 1;
+  const maxW = dirX > 0 ? imgW - ax : ax;
+  const maxH = dirY > 0 ? imgH - ay : ay;
+  let w = Math.abs(cx - ax);
+  let h = Math.abs(cy - ay);
+  if (w / Math.max(h, 1e-6) > ratio) {
+    h = w / ratio;
+  } else {
+    w = h * ratio;
+  }
+  if (w > maxW) {
+    w = maxW;
+    h = w / ratio;
+  }
+  if (h > maxH) {
+    h = maxH;
+    w = h * ratio;
+  }
+  const x = dirX > 0 ? ax : ax - w;
+  const y = dirY > 0 ? ay : ay - h;
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+/** 拖曳裁切框四角調整大小 */
+export function resizeCropBox(
+  box: Box,
+  corner: CropCorner,
+  px: number,
+  py: number,
+  imgW: number,
+  imgH: number,
+  ratio: number | null,
+): Box {
+  const anchor =
+    corner === "nw" ? { x: box.x + box.w, y: box.y + box.h }
+    : corner === "ne" ? { x: box.x, y: box.y + box.h }
+    : corner === "sw" ? { x: box.x + box.w, y: box.y }
+    : { x: box.x, y: box.y };
+  const next = normalizeCropDrag(anchor.x, anchor.y, px, py, imgW, imgH, ratio);
+  const minW = Math.min(MIN_CROP_SIZE, imgW);
+  const minH = Math.min(MIN_CROP_SIZE, imgH);
+  if (next.w < minW || next.h < minH) return box;
+  return next;
+}
+
+/** 移動裁切框位置並維持在原圖範圍內 */
+export function translateCropBox(box: Box, dx: number, dy: number, imgW: number, imgH: number): Box {
+  return {
+    x: clamp(Math.round(box.x + dx), 0, Math.max(0, imgW - box.w)),
+    y: clamp(Math.round(box.y + dy), 0, Math.max(0, imgH - box.h)),
+    w: box.w,
+    h: box.h,
+  };
+}
+
+/** 檢查滑鼠是否命中裁切框四個角控制點 */
+export function hitTestCropCorner(box: Box, px: number, py: number, scale: number): CropCorner | null {
+  const tol = Math.max(14, 15 * scale);
+  const corners: { id: CropCorner; x: number; y: number }[] = [
+    { id: "nw", x: box.x, y: box.y },
+    { id: "ne", x: box.x + box.w, y: box.y },
+    { id: "sw", x: box.x, y: box.y + box.h },
+    { id: "se", x: box.x + box.w, y: box.y + box.h },
+  ];
+  let best: CropCorner | null = null;
+  let bestDist = tol;
+  for (const c of corners) {
+    const d = Math.hypot(px - c.x, py - c.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = c.id;
+    }
+  }
+  return best;
 }
 
 function strokePx(size: StrokeSize, scale: number): number {
@@ -223,9 +366,11 @@ export function hasTextBg(a: Extract<Annotation, { kind: "text" }>): boolean {
   return a.bg !== false;
 }
 
+/** 依 WCAG 2.1 相對亮度判斷是否為淺色(支援從常用色票庫套用的任意品牌色) */
 function isLightFill(hex: string): boolean {
-  const up = hex.toUpperCase();
-  return up === "#FACC15" || up === "#FFFFFF";
+  const rgb = parseHex(hex);
+  if (!rgb) return false;
+  return relativeLuminance(rgb) > 0.45;
 }
 
 function measureTextBox(
@@ -265,6 +410,7 @@ export function annotationBounds(a: Annotation, scale: number, ctx?: CanvasRende
     case "rect":
     case "mosaic":
     case "highlight":
+    case "spotlight":
       return { x: a.x, y: a.y, w: a.w, h: a.h };
     case "arrow": {
       const x = Math.min(a.x1, a.x2);
@@ -282,12 +428,13 @@ export function annotationBounds(a: Annotation, scale: number, ctx?: CanvasRende
   }
 }
 
-/** 取得選中標註可拖曳調整的控制點(方框/馬賽克/螢光為四角、箭頭為頭尾兩端) */
+/** 取得選中標註可拖曳調整的控制點(方框/馬賽克/螢光/聚光燈為四角、箭頭為頭尾兩端) */
 export function annotationHandles(a: Annotation): HandlePoint[] {
   switch (a.kind) {
     case "rect":
     case "mosaic":
     case "highlight":
+    case "spotlight":
       return [
         { id: "nw", x: a.x, y: a.y },
         { id: "ne", x: a.x + a.w, y: a.y },
@@ -338,8 +485,8 @@ function hitsBorder(px: number, py: number, b: Box, tol: number): boolean {
 
 /**
  * 命中測試:回傳滑鼠點中的標註索引(由上層往下層找)。
- * 第一輪優先比對實心物件與空心方框邊緣(避免大紅框遮住框內的編號或文字),
- * 若第一輪皆未命中,第二輪才允許點空心方框內部方便直接拖移。
+ * 第一輪優先比對實心物件與空心方框/聚光燈邊緣(避免大框遮住框內的編號或文字),
+ * 若第一輪皆未命中,第二輪才允許點空心方框或聚光燈內部方便直接拖移。
  */
 export function hitTestAnnotation(
   annotations: readonly Annotation[],
@@ -376,12 +523,17 @@ export function hitTestAnnotation(
         if (hitsBorder(px, py, a, tol)) return i;
         break;
       }
+      case "spotlight": {
+        const tol = Math.max(10 * scale, 10);
+        if (hitsBorder(px, py, a, tol)) return i;
+        break;
+      }
     }
   }
-  // 第二輪:若沒點到任何其他標註,點在紅框內部也視為選中該紅框
+  // 第二輪:若沒點到任何其他標註,點在紅框或聚光燈內部也視為選中
   for (let i = annotations.length - 1; i >= 0; i--) {
     const a = annotations[i];
-    if (a.kind === "rect" && px >= a.x && px <= a.x + a.w && py >= a.y && py <= a.y + a.h) {
+    if ((a.kind === "rect" || a.kind === "spotlight") && px >= a.x && px <= a.x + a.w && py >= a.y && py <= a.y + a.h) {
       return i;
     }
   }
@@ -401,7 +553,8 @@ export function translateAnnotation(
   switch (a.kind) {
     case "rect":
     case "mosaic":
-    case "highlight": {
+    case "highlight":
+    case "spotlight": {
       const nx = clamp(a.x + dx, 0, Math.max(0, imgW - a.w));
       const ny = clamp(a.y + dy, 0, Math.max(0, imgH - a.h));
       return { ...a, x: nx, y: ny };
@@ -457,7 +610,7 @@ export function resizeAnnotation(
     }
     return a;
   }
-  if (a.kind === "rect" || a.kind === "mosaic" || a.kind === "highlight") {
+  if (a.kind === "rect" || a.kind === "mosaic" || a.kind === "highlight" || a.kind === "spotlight") {
     const left = a.x;
     const top = a.y;
     const right = a.x + a.w;
@@ -467,7 +620,7 @@ export function resizeAnnotation(
       : handle === "ne" ? { x: left, y: bottom }
       : handle === "sw" ? { x: right, y: top }
       : { x: left, y: top };
-    const target = a.kind === "rect" ? snapRectEnd(anchor.x, anchor.y, cx, cy, shift) : { x: cx, y: cy };
+    const target = a.kind === "rect" || a.kind === "spotlight" ? snapRectEnd(anchor.x, anchor.y, cx, cy, shift) : { x: cx, y: cy };
     const box = normalizeBox(anchor.x, anchor.y, target.x, target.y, imgW, imgH);
     const minSide = 8;
     const w = Math.max(minSide, box.w);
@@ -677,9 +830,11 @@ function drawSelectionOverlay(
   a: Annotation,
   layout: FrameLayout,
   measureCtx: CanvasRenderingContext2D,
+  viewX = 0,
+  viewY = 0,
 ) {
-  const ox = layout.imgX;
-  const oy = layout.imgY;
+  const ox = layout.imgX - viewX;
+  const oy = layout.imgY - viewY;
   const s = layout.scale;
 
   ctx.save();
@@ -712,9 +867,97 @@ function drawSelectionOverlay(
   ctx.restore();
 }
 
+function drawCropOverlay(
+  ctx: CanvasRenderingContext2D,
+  crop: Box,
+  imgW: number,
+  imgH: number,
+  scale: number,
+) {
+  const x = Math.round(crop.x);
+  const y = Math.round(crop.y);
+  const w = Math.round(crop.w);
+  const h = Math.round(crop.h);
+
+  ctx.save();
+  // 裁切框外壓暗
+  ctx.fillStyle = "rgba(15, 23, 42, 0.56)";
+  ctx.fillRect(0, 0, imgW, y);
+  ctx.fillRect(0, y + h, imgW, Math.max(0, imgH - (y + h)));
+  ctx.fillRect(0, y, x, h);
+  ctx.fillRect(x + w, y, Math.max(0, imgW - (x + w)), h);
+
+  // 三分線構圖輔助線
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+  ctx.lineWidth = Math.max(1, scale);
+  ctx.beginPath();
+  for (const frac of [1 / 3, 2 / 3]) {
+    ctx.moveTo(x + w * frac, y);
+    ctx.lineTo(x + w * frac, y + h);
+    ctx.moveTo(x, y + h * frac);
+    ctx.lineTo(x + w, y + h * frac);
+  }
+  ctx.stroke();
+
+  // 裁切框白邊
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(1.5, 2 * scale);
+  ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
+
+  // 四角 L 形白色拉柄(帶柔影讓白底圖也清楚可見)
+  const arm = Math.min(Math.round(18 * scale), Math.floor(w / 3), Math.floor(h / 3));
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(3, 3.8 * scale);
+  ctx.lineCap = "square";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+  ctx.shadowBlur = 4 * scale;
+  ctx.beginPath();
+  // nw
+  ctx.moveTo(x, y + arm); ctx.lineTo(x, y); ctx.lineTo(x + arm, y);
+  // ne
+  ctx.moveTo(x + w - arm, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + arm);
+  // sw
+  ctx.moveTo(x, y + h - arm); ctx.lineTo(x, y + h); ctx.lineTo(x + arm, y + h);
+  // se
+  ctx.moveTo(x + w - arm, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - arm);
+  ctx.stroke();
+
+  // 尺寸小標籤
+  ctx.shadowColor = "transparent";
+  const label = `${w} × ${h}`;
+  const fontPx = Math.max(11, Math.round(12.5 * scale));
+  ctx.font = `600 ${fontPx}px "Segoe UI", "Microsoft JhengHei UI", sans-serif`;
+  const tw = Math.ceil(ctx.measureText(label).width);
+  const padX = Math.round(7 * scale);
+  const pillW = tw + padX * 2;
+  const pillH = Math.round(fontPx * 1.65);
+  const px = clamp(x + 8 * scale, 4, Math.max(4, imgW - pillW - 4));
+  const py = y - pillH - 6 * scale >= 4 ? y - pillH - 6 * scale : y + 8 * scale;
+  traceRoundedRect(ctx, px, py, pillW, pillH, Math.round(4 * scale));
+  ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, px + padX, py + pillH / 2 + 0.5);
+  ctx.restore();
+}
+
+let cachedMaskCanvas: HTMLCanvasElement | null = null;
+function getMaskCanvas(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (!cachedMaskCanvas) cachedMaskCanvas = document.createElement("canvas");
+  if (cachedMaskCanvas.width !== w || cachedMaskCanvas.height !== h) {
+    cachedMaskCanvas.width = w;
+    cachedMaskCanvas.height = h;
+  }
+  return cachedMaskCanvas;
+}
+
 /**
- * 將原圖、全部標註(含拖曳中的草稿)與簡報外框合成到 `outCanvas`。
- * `selectedIndex` 僅在編輯預覽時繪製選取框與控制點;匯出複製/存檔時務必傳 `null` 以免把選取框印進成品。
+ * 將原圖、全部標註(含拖曳中的草稿)、聚光燈聚焦、非破壞性裁切與簡報外框合成到 `outCanvas`。
+ * - `selectedIndex` 僅在編輯預覽時繪製選取框與控制點;匯出複製/存檔時務必傳 `null`。
+ * - `cropOverlay` 非 null 時進入裁切互動預覽(顯示完整原圖並疊加裁切框與三分線)。
  */
 export function renderComposition(
   outCanvas: HTMLCanvasElement,
@@ -726,29 +969,39 @@ export function renderComposition(
   draft: Annotation | null,
   cfg: BeautifyConfig,
   selectedIndex: number | null = null,
+  crop: Box | null = null,
+  cropOverlay: Box | null = null,
 ): FrameLayout {
-  const layout = computeFrameLayout(imgW, imgH, cfg);
-  if (workCanvas.width !== imgW || workCanvas.height !== imgH) {
-    workCanvas.width = imgW;
-    workCanvas.height = imgH;
+  const editingCrop = cropOverlay !== null;
+  const view = editingCrop ? { x: 0, y: 0, w: imgW, h: imgH } : clampCropBox(crop, imgW, imgH);
+  const workW = Math.max(1, Math.round(view.w));
+  const workH = Math.max(1, Math.round(view.h));
+  const effectiveCfg = editingCrop ? DEFAULT_BEAUTIFY : cfg;
+
+  const layout = computeFrameLayout(workW, workH, effectiveCfg);
+  if (workCanvas.width !== workW || workCanvas.height !== workH) {
+    workCanvas.width = workW;
+    workCanvas.height = workH;
   }
   const wctx = workCanvas.getContext("2d", { willReadFrequently: true });
   const octx = outCanvas.getContext("2d");
   if (!wctx || !octx) return layout;
 
-  // 第一層:原圖 + 馬賽克 + 向量標註
-  wctx.clearRect(0, 0, imgW, imgH);
-  wctx.drawImage(img, 0, 0, imgW, imgH);
+  // 第一層:裁切後的原圖 + 馬賽克 + 螢光 + 聚光燈 + 向量標註
+  wctx.clearRect(0, 0, workW, workH);
+  wctx.drawImage(img, view.x, view.y, view.w, view.h, 0, 0, workW, workH);
 
   const list: Annotation[] = draft ? [...annotations, draft] : [...annotations];
 
   // 先做所有馬賽克(只糊原圖,不糊上面蓋的紅框、箭頭或編號)
   for (const a of list) {
     if (a.kind !== "mosaic") continue;
-    const rx = Math.max(0, Math.floor(a.x));
-    const ry = Math.max(0, Math.floor(a.y));
-    const rw = Math.min(imgW - rx, Math.ceil(a.w));
-    const rh = Math.min(imgH - ry, Math.ceil(a.h));
+    const rx = Math.max(0, Math.floor(a.x - view.x));
+    const ry = Math.max(0, Math.floor(a.y - view.y));
+    const rx2 = Math.min(workW, Math.ceil(a.x + a.w - view.x));
+    const ry2 = Math.min(workH, Math.ceil(a.y + a.h - view.y));
+    const rw = rx2 - rx;
+    const rh = ry2 - ry;
     if (rw < 2 || rh < 2) continue;
     const imgData = wctx.getImageData(rx, ry, rw, rh);
     pixelateRegion(imgData.data, rw, rh, mosaicBlockPx(a.size, layout.scale));
@@ -756,6 +1009,8 @@ export function renderComposition(
   }
 
   // 螢光標記置於線條標註下方
+  wctx.save();
+  wctx.translate(-view.x, -view.y);
   for (const a of list) {
     if (a.kind !== "highlight") continue;
     wctx.save();
@@ -765,8 +1020,43 @@ export function renderComposition(
     wctx.fill();
     wctx.restore();
   }
+  wctx.restore();
 
-  // 紅框、箭頭、文字標籤、步驟圓點
+  // 聚光燈聚焦層:將框外壓暗,保留一或多個圓角聚焦窗口(多個窗口重疊也能正確挖空)
+  const spotlights = list.filter((a): a is Extract<Annotation, { kind: "spotlight" }> => a.kind === "spotlight");
+  if (spotlights.length > 0) {
+    const mask = getMaskCanvas(workW, workH);
+    const mctx = mask?.getContext("2d");
+    if (mask && mctx) {
+      mctx.clearRect(0, 0, workW, workH);
+      mctx.fillStyle = "rgba(15, 23, 42, 0.56)";
+      mctx.fillRect(0, 0, workW, workH);
+      mctx.save();
+      mctx.translate(-view.x, -view.y);
+      mctx.globalCompositeOperation = "destination-out";
+      mctx.fillStyle = "#000000";
+      for (const sp of spotlights) {
+        traceRoundedRect(mctx, sp.x, sp.y, sp.w, sp.h, Math.min(8 * layout.scale, sp.w / 2, sp.h / 2));
+        mctx.fill();
+      }
+      mctx.restore();
+      wctx.drawImage(mask, 0, 0);
+    }
+    // 聚焦窗外加淡淡亮邊提升簡報層次感
+    wctx.save();
+    wctx.translate(-view.x, -view.y);
+    wctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    wctx.lineWidth = Math.max(1.5, 2 * layout.scale);
+    for (const sp of spotlights) {
+      traceRoundedRect(wctx, sp.x, sp.y, sp.w, sp.h, Math.min(8 * layout.scale, sp.w / 2, sp.h / 2));
+      wctx.stroke();
+    }
+    wctx.restore();
+  }
+
+  // 紅框、箭頭、文字標籤、步驟圓點(畫在聚光燈壓暗層上方,確保指標與說明永遠清晰亮眼)
+  wctx.save();
+  wctx.translate(-view.x, -view.y);
   for (const a of list) {
     if (a.kind === "rect") {
       wctx.save();
@@ -786,6 +1076,7 @@ export function renderComposition(
       drawStepBadge(wctx, a, layout.scale);
     }
   }
+  wctx.restore();
 
   // 第二層:簡報背景 + 投影 + 圓角裁切圖片 + 細框
   if (outCanvas.width !== layout.outW || outCanvas.height !== layout.outH) {
@@ -793,47 +1084,49 @@ export function renderComposition(
     outCanvas.height = layout.outH;
   }
   octx.clearRect(0, 0, layout.outW, layout.outH);
-  fillBackground(octx, layout.outW, layout.outH, cfg.bg);
+  fillBackground(octx, layout.outW, layout.outH, effectiveCfg.bg);
 
   if (layout.shadowPx > 0) {
     octx.save();
-    octx.shadowColor = cfg.bg === "midnight" ? "rgba(0, 0, 0, 0.55)" : "rgba(15, 23, 42, 0.28)";
+    octx.shadowColor = effectiveCfg.bg === "midnight" ? "rgba(0, 0, 0, 0.55)" : "rgba(15, 23, 42, 0.28)";
     octx.shadowBlur = layout.shadowPx * 1.4;
     octx.shadowOffsetX = 0;
     octx.shadowOffsetY = Math.round(layout.shadowPx * 0.42);
-    octx.fillStyle = cfg.bg === "midnight" ? "#0f172a" : "#ffffff";
-    traceRoundedRect(octx, layout.imgX, layout.imgY, imgW, imgH, layout.radiusPx);
+    octx.fillStyle = effectiveCfg.bg === "midnight" ? "#0f172a" : "#ffffff";
+    traceRoundedRect(octx, layout.imgX, layout.imgY, workW, workH, layout.radiusPx);
     octx.fill();
     octx.restore();
   }
 
   octx.save();
   if (layout.radiusPx > 0) {
-    traceRoundedRect(octx, layout.imgX, layout.imgY, imgW, imgH, layout.radiusPx);
+    traceRoundedRect(octx, layout.imgX, layout.imgY, workW, workH, layout.radiusPx);
     octx.clip();
   }
   octx.drawImage(workCanvas, layout.imgX, layout.imgY);
   octx.restore();
 
-  if (cfg.border) {
+  if (effectiveCfg.border) {
     octx.save();
-    octx.strokeStyle = cfg.bg === "midnight" ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.14)";
+    octx.strokeStyle = effectiveCfg.bg === "midnight" ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.14)";
     octx.lineWidth = Math.max(1, Math.round(layout.scale));
     traceRoundedRect(
       octx,
       layout.imgX + 0.5,
       layout.imgY + 0.5,
-      Math.max(1, imgW - 1),
-      Math.max(1, imgH - 1),
+      Math.max(1, workW - 1),
+      Math.max(1, workH - 1),
       layout.radiusPx,
     );
     octx.stroke();
     octx.restore();
   }
 
-  // 第三層(僅預覽用):繪製選中物件的虛線選取框與控制點
-  if (selectedIndex !== null && selectedIndex >= 0 && selectedIndex < annotations.length) {
-    drawSelectionOverlay(octx, annotations[selectedIndex], layout, wctx);
+  // 第三層(僅預覽用):裁切互動遮罩或選取框與控制點
+  if (cropOverlay) {
+    drawCropOverlay(octx, cropOverlay, imgW, imgH, layout.scale);
+  } else if (selectedIndex !== null && selectedIndex >= 0 && selectedIndex < annotations.length) {
+    drawSelectionOverlay(octx, annotations[selectedIndex], layout, wctx, view.x, view.y);
   }
 
   return layout;
