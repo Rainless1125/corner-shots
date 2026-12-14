@@ -9,6 +9,7 @@ import {
   DEFAULT_BEAUTIFY,
   EDITOR_COLORS,
   computeFrameLayout,
+  hasTextBg,
   hitTestAnnotation,
   hitTestHandle,
   isMeaningfulAnnotation,
@@ -57,6 +58,19 @@ type TransformOp =
 const MAX_HISTORY = 60;
 const EMPTY_HISTORY: HistoryState = { past: [], present: [], future: [] };
 const BEAUTIFY_KEY = "corner-shots.editor.beautify";
+const TEXT_BG_KEY = "corner-shots.editor.textBg";
+
+function loadTextBg(): boolean {
+  try {
+    return localStorage.getItem(TEXT_BG_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function saveTextBg(on: boolean) {
+  try { localStorage.setItem(TEXT_BG_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+}
 
 function loadBeautify(): BeautifyConfig {
   try {
@@ -166,6 +180,7 @@ export default function Editor() {
   const [tool, setTool] = useState<ToolId>("rect");
   const [color, setColor] = useState<string>(EDITOR_COLORS[0].hex);
   const [size, setSize] = useState<StrokeSize>("md");
+  const [textBg, setTextBg] = useState<boolean>(loadTextBg);
   const [beautify, setBeautify] = useState<BeautifyConfig>(loadBeautify);
 
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
@@ -301,13 +316,15 @@ export default function Editor() {
   const syncToolbarTo = (a: Annotation) => {
     if ("color" in a) setColor(a.color);
     if ("size" in a) setSize(a.size);
+    if (a.kind === "text") setTextBg(hasTextBg(a));
   };
 
   const selectTool = useCallback((next: ToolId) => {
     setTool(next);
     if (next !== "select") setSelectedIdx(null);
+    if (next === "text") setTextBg(loadTextBg());
     if (next === "highlight") {
-      setColor((c) => (c === "#18181B" ? "#FACC15" : c));
+      setColor((c) => (c === "#18181B" || c === "#FFFFFF" ? "#FACC15" : c));
     }
   }, []);
 
@@ -328,6 +345,18 @@ export default function Editor() {
       const cur = annotations[validSelected];
       if ("size" in cur && cur.size !== s) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, size: s } : a));
+        commitHistory(next);
+      }
+    }
+  };
+
+  const chooseTextBg = (bg: boolean) => {
+    setTextBg(bg);
+    saveTextBg(bg);
+    if (validSelected !== null) {
+      const cur = annotations[validSelected];
+      if (cur.kind === "text" && hasTextBg(cur) !== bg) {
+        const next = annotations.map((a, i) => (i === validSelected ? { ...cur, bg } : a));
         commitHistory(next);
       }
     }
@@ -357,17 +386,17 @@ export default function Editor() {
         setSelectedIdx(null);
         return next;
       }
-      if (trimmed === cur.text) return annotations;
-      const next = annotations.map((a, i) => (i === editIdx ? { ...cur, text: trimmed } : a));
+      if (trimmed === cur.text && hasTextBg(cur) === textBg) return annotations;
+      const next = annotations.map((a, i) => (i === editIdx ? { ...cur, text: trimmed, bg: textBg } : a));
       commitHistory(next);
       return next;
     }
     if (!trimmed) return annotations;
-    const item: Annotation = { kind: "text", x: textDraft.imgX, y: textDraft.imgY, text: trimmed, color, size };
+    const item: Annotation = { kind: "text", x: textDraft.imgX, y: textDraft.imgY, text: trimmed, color, size, bg: textBg };
     const next = [...annotations, item];
     commitHistory(next);
     return next;
-  }, [textDraft, annotations, color, size, commitHistory]);
+  }, [textDraft, annotations, color, size, textBg, commitHistory]);
 
   const deleteSelected = useCallback(() => {
     if (validSelected === null) return;
@@ -767,6 +796,34 @@ export default function Editor() {
           ))}
         </div>
 
+        {(tool === "text" || selectedItem?.kind === "text") && (() => {
+          const activeTextBg = !textDraft && selectedItem?.kind === "text" ? hasTextBg(selectedItem) : textBg;
+          return (
+            <div className="ed-group ed-sizes" role="radiogroup" aria-label="文字背景樣式">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeTextBg}
+                className={activeTextBg ? "on" : ""}
+                title="實心膠囊底色，壓在複雜截圖上最醒目"
+                onClick={() => chooseTextBg(true)}
+              >
+                底色
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!activeTextBg}
+                className={!activeTextBg ? "on" : ""}
+                title="無底色透明純文字（所選顏色即字色，附微描邊提升可讀性）"
+                onClick={() => chooseTextBg(false)}
+              >
+                純字
+              </button>
+            </div>
+          );
+        })()}
+
         <div className="ed-spacer" />
 
         <div className="ed-group">
@@ -814,6 +871,15 @@ export default function Editor() {
                     }}
                   />
                   <div className="ed-text-actions">
+                    <label className="ed-text-bg-opt" title="取消勾選即可打出無底色純文字">
+                      <input
+                        type="checkbox"
+                        aria-label="文字加上底色"
+                        checked={textBg}
+                        onChange={(e) => chooseTextBg(e.target.checked)}
+                      />
+                      <span>底色</span>
+                    </label>
                     <button type="button" className="ed-btn" onClick={() => setTextDraft(null)}>取消</button>
                     <button type="button" className="ed-btn primary" onClick={commitTextDraft}>確定</button>
                   </div>

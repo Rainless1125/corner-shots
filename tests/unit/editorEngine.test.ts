@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BEAUTIFY_PRESETS,
+  annotationBounds,
   computeFrameLayout,
+  hasTextBg,
   hitTestAnnotation,
   hitTestHandle,
   isMeaningfulAnnotation,
@@ -120,3 +122,19 @@ test("移動與縮放標註:限制在原圖範圍內並支援箭頭端點拖曳"
     assert.ok(Math.abs((resizedArrow.x2 - 50) - (resizedArrow.y2 - 50)) < 0.01);
   }
 });
+
+test("文字標註底色開關:預設為有底色,無底色純文字使用更緊湊包圍框並維持正確命中", () => {
+  const legacy: Extract<Annotation, { kind: "text" }> = { kind: "text", x: 50, y: 60, text: "標題", color: "#EF4444", size: "md" };
+  const withBg: Extract<Annotation, { kind: "text" }> = { ...legacy, bg: true };
+  const plain: Extract<Annotation, { kind: "text" }> = { ...legacy, bg: false };
+
+  assert.equal(hasTextBg(legacy), true);
+  assert.equal(hasTextBg(withBg), true);
+  assert.equal(hasTextBg(plain), false);
+
+  const bPill = annotationBounds(withBg, 1);
+  const bPlain = annotationBounds(plain, 1);
+  assert.ok(bPlain.w < bPill.w && bPlain.h < bPill.h);
+  assert.equal(hitTestAnnotation([plain], plain.x + bPlain.w / 2, plain.y + bPlain.h / 2, 1), 0);
+});
+

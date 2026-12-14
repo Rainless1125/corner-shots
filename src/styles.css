@@ -739,25 +739,25 @@ header .tabs button { flex: 1; }
 :root[data-theme="dark"] .editor { background: #18181b; }
 
 .ed-top {
-  flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--chip);
+  flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--chip);
 }
-.ed-group { display: flex; align-items: center; gap: 4px; }
-.ed-sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+.ed-group { display: flex; align-items: center; gap: 3px; }
+.ed-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
 .ed-spacer { flex: 1; }
 
 .ed-tool {
-  display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--text-dim);
-  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
   transition: background 120ms, color 120ms, border-color 120ms;
 }
 .ed-tool:hover { background: var(--chip-hover); color: var(--text); }
 .ed-tool.on { background: var(--accent); color: #fff; }
 
 .ed-swatch {
-  width: 20px; height: 20px; padding: 0; border-radius: 50%; cursor: pointer;
-  border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  width: 18px; height: 18px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(128, 128, 140, 0.45);
   transition: transform 120ms, box-shadow 120ms;
 }
 .ed-swatch:hover { transform: scale(1.1); }
@@ -768,14 +768,14 @@ header .tabs button { flex: 1; }
 
 .ed-sizes { padding: 2px; border-radius: 6px; background: var(--thumb-bg); border: 1px solid var(--border); }
 .ed-sizes button {
-  font: inherit; font-size: 12px; font-weight: 600; color: var(--text-dim); background: transparent;
-  border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer;
+  font: inherit; font-size: 11.5px; font-weight: 600; color: var(--text-dim); background: transparent;
+  border: 0; border-radius: 4px; padding: 3px 6px; cursor: pointer; white-space: nowrap;
 }
 .ed-sizes button.on { background: var(--chip-hover); color: var(--text); }
 
 .ed-btn {
-  font: inherit; font-size: 12.5px; color: var(--text); background: var(--chip-hover);
-  border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 12px; color: var(--text); background: var(--chip-hover);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; cursor: pointer; white-space: nowrap;
   transition: filter 120ms, opacity 120ms;
 }
 .ed-btn:hover:not(:disabled) { filter: brightness(1.12); }
@@ -810,7 +810,7 @@ header .tabs button { flex: 1; }
 .ed-canvas.tool-step { cursor: copy; }
 
 .ed-text-pop {
-  position: absolute; z-index: 10; min-width: 200px; max-width: 280px; padding: 8px;
+  position: absolute; z-index: 10; min-width: 220px; max-width: 280px; padding: 8px;
   border-radius: 8px; background: var(--fallback-bg); border: 1px solid var(--border);
   box-shadow: 0 10px 26px var(--shadow); display: flex; flex-direction: column; gap: 6px;
 }
@@ -819,7 +819,12 @@ header .tabs button { flex: 1; }
   border: 1px solid var(--accent); background: var(--thumb-bg); color: var(--text);
   font: 13px/1.45 "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
 }
-.ed-text-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.ed-text-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.ed-text-bg-opt {
+  margin-right: auto; display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--text-dim); cursor: pointer; white-space: nowrap;
+}
+.ed-text-bg-opt input { margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .ed-side {
   flex: none; width: 248px; padding: 14px 16px; overflow-y: auto;
