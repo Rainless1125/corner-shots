@@ -3,18 +3,25 @@ import assert from "node:assert/strict";
 import {
   BEAUTIFY_PRESETS,
   annotationBounds,
+  annotationHandles,
   computeFrameLayout,
+  fitCropToRatio,
   hasTextBg,
   hitTestAnnotation,
+  hitTestCropCorner,
   hitTestHandle,
+  isFullCrop,
   isMeaningfulAnnotation,
   nextStepNumber,
   normalizeBox,
+  normalizeCropDrag,
   pixelateRegion,
   resizeAnnotation,
+  resizeCropBox,
   snapLinePoint,
   snapRectEnd,
   translateAnnotation,
+  translateCropBox,
   type Annotation,
 } from "../../src/lib/editorEngine.ts";
 
@@ -137,4 +144,59 @@ test("文字標註底色開關:預設為有底色,無底色純文字使用更緊
   assert.ok(bPlain.w < bPill.w && bPlain.h < bPill.h);
   assert.equal(hitTestAnnotation([plain], plain.x + bPlain.w / 2, plain.y + bPlain.h / 2, 1), 0);
 });
+
+test("非破壞性裁切計算:比例鎖定置中、邊界裁切、四角縮放、拖移與整圖判斷", () => {
+  // 800×500 原圖套用 1:1 比例 → 置中 500×500
+  const sq = fitCropToRatio(800, 500, 1);
+  assert.deepEqual(sq, { x: 150, y: 0, w: 500, h: 500 });
+  assert.equal(isFullCrop(sq, 800, 500), false);
+  assert.equal(isFullCrop(null, 800, 500), true);
+  assert.equal(isFullCrop({ x: 0, y: 0, w: 800, h: 500 }, 800, 500), true);
+
+  // 800×500 原圖套用 16:9 → 800×450 置中
+  const wide = fitCropToRatio(800, 500, 16 / 9);
+  assert.deepEqual(wide, { x: 0, y: 25, w: 800, h: 450 });
+
+  // 鎖定 1:1 從 (700, 100) 往右下拉超過邊界,必須限制在原圖內並維持 1:1
+  const clamped = normalizeCropDrag(700, 100, 900, 400, 800, 500, 1);
+  assert.deepEqual(clamped, { x: 700, y: 100, w: 100, h: 100 });
+
+  // 四角命中與拖曳縮放
+  assert.equal(hitTestCropCorner(sq, 150, 0, 1), "nw");
+  assert.equal(hitTestCropCorner(sq, 650, 500, 1), "se");
+  assert.equal(hitTestCropCorner(sq, 400, 250, 1), null);
+
+  const shrunk = resizeCropBox(sq, "se", 450, 300, 800, 500, 1);
+  assert.deepEqual(shrunk, { x: 150, y: 0, w: 300, h: 300 });
+  // 拉得過小(< MIN_CROP_SIZE)時保持原框不消失
+  assert.deepEqual(resizeCropBox(sq, "se", 155, 5, 800, 500, 1), sq);
+
+  // 拖移裁切框不超出原圖邊界
+  const shifted = translateCropBox(shrunk, 900, 900, 800, 500);
+  assert.deepEqual(shifted, { x: 500, y: 200, w: 300, h: 300 });
+});
+
+test("聚光燈標註:支援誤觸過濾、內層編號優先選取、邊框／內部選取、移動與縮放", () => {
+  const tiny: Annotation = { kind: "spotlight", x: 10, y: 10, w: 3, h: 3 };
+  const spot: Annotation = { kind: "spotlight", x: 80, y: 60, w: 240, h: 160 };
+  const step: Annotation = { kind: "step", x: 160, y: 120, num: 1, color: "#1D4ED8", size: "md" };
+
+  assert.equal(isMeaningfulAnnotation(tiny, 1), false);
+  assert.equal(isMeaningfulAnnotation(spot, 1), true);
+  assert.equal(annotationHandles(spot).length, 4);
+
+  // 即使聚光燈排在步驟編號後面,點到框內的步驟編號仍優先選中編號;點聚光燈邊框或空白處才選中聚光燈
+  const list: Annotation[] = [step, spot];
+  assert.equal(hitTestAnnotation(list, 160, 120, 1), 0); // 框內步驟圓點
+  assert.equal(hitTestAnnotation(list, 80, 140, 1), 1);  // 聚光燈左邊框
+  assert.equal(hitTestAnnotation(list, 260, 180, 1), 1); // 聚光燈內部空白處
+  assert.equal(hitTestAnnotation(list, 20, 20, 1), null);
+
+  const moved = translateAnnotation(spot, 600, -100, 400, 300, 1);
+  assert.deepEqual(moved, { kind: "spotlight", x: 160, y: 0, w: 240, h: 160 });
+
+  const resized = resizeAnnotation(spot, "se", 360, 260, 400, 300, false);
+  assert.deepEqual(resized, { kind: "spotlight", x: 80, y: 60, w: 280, h: 200 });
+});
+
 

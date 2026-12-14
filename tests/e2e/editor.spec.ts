@@ -224,4 +224,77 @@ test("文字標註底色開關:可切換「底色／純字」並支援選取後�
   await expect(bgGroup.getByRole("radio", { name: "純字" })).toHaveAttribute("aria-checked", "true");
 });
 
+test("標註 2.0:支援裁切與比例鎖定(C)、聚光燈聚焦(7)與常用色票庫連動選色", async ({ app, page }) => {
+  await page.setViewportSize({ width: 1040, height: 700 });
+  await app.open(
+    {
+      editorImage: { rev: 1, name: "deck.png", width: 800, height: 500 },
+      palettes: [
+        {
+          id: 1,
+          name: "公司品牌色",
+          colors: [{ hex: "#0F766E", name: "品牌青", r: 15, g: 118, b: 110 }],
+        },
+      ],
+    },
+    "/?view=editor",
+  );
+  const canvas = page.locator("canvas.ed-canvas");
+  await expect(canvas).toBeVisible();
 
+  // 驗證 1040px 寬度下頂部工具列維持單列不換行
+  const topBar = page.locator("header.ed-top");
+  const hNormal = (await topBar.boundingBox())!.height;
+  expect(hNormal).toBeLessThan(56);
+
+  // 1. 常用色票庫連動:點選品牌青並畫出標註
+  await page.getByRole("button", { name: "常用色票庫" }).click();
+  await expect(page.getByRole("dialog", { name: "常用色票庫選色" })).toContainText("公司品牌色");
+  await page.getByRole("button", { name: "品牌青" }).click();
+  await expect(page.getByRole("button", { name: "常用色票庫" })).toHaveClass(/on/);
+
+  // 2. 聚光燈(7):框出右側聚焦區,驗證框外壓暗、框內維持原圖亮藍
+  await page.keyboard.press("7");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.75);
+  await page.mouse.up();
+  await expect(page.locator(".ed-count")).toHaveText("已標註 1 處");
+
+  const [litBlue, dimBlue] = await canvas.evaluate((el) => {
+    const ctx = (el as HTMLCanvasElement).getContext("2d")!;
+    const lit = ctx.getImageData(540, 240, 1, 1).data[2];
+    const dim = ctx.getImageData(40, 40, 1, 1).data[2];
+    return [lit, dim];
+  });
+  expect(litBlue).toBeGreaterThan(200); // 聚光窗口維持原圖亮藍 (#3b82f6 -> b=246)
+  expect(dimBlue).toBeLessThan(150);    // 窗口外被壓暗
+
+  // 3. 裁切(C):套用 1:1 比例(800x500 -> 500x500),確認輸出尺寸更新且 Ctrl+Z 可復原裁切
+  await page.keyboard.press("c");
+  const cropBar = page.getByRole("toolbar", { name: "裁切選項" });
+  await expect(cropBar).toBeVisible();
+  await cropBar.getByRole("radio", { name: "1:1" }).click();
+  await expect(cropBar.locator(".ed-crop-dim")).toHaveText("500 × 500");
+  await cropBar.getByRole("button", { name: "套用裁切" }).click();
+  await expect(cropBar).toHaveCount(0);
+  await expect(page.locator(".ed-meta")).toContainText("輸出 500 × 500");
+  await expect(page.locator(".ed-meta")).toContainText("已裁切");
+
+  // Ctrl+Z 復原裁切 → 回到 800 × 500
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".ed-meta")).toContainText("輸出 800 × 500");
+
+  // 4. 驗證最寬狀態(新增並選取文字標註,同時顯示 底色/純字 與 刪除 鈕)在 1040px 下仍維持單列不換行
+  await page.keyboard.press("6");
+  const curBox = (await canvas.boundingBox())!;
+  await page.mouse.click(curBox.x + 120, curBox.y + 120);
+  await page.locator(".ed-text-input").fill("焦點");
+  await page.locator(".ed-text-input").press("Enter");
+  await page.keyboard.press("v");
+  await page.mouse.click(curBox.x + 135, curBox.y + 130);
+  await expect(page.getByRole("button", { name: "刪除" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "底色" })).toBeVisible();
+  expect((await topBar.boundingBox())!.height).toBeLessThan(56);
+});

@@ -739,24 +739,25 @@ header .tabs button { flex: 1; }
 :root[data-theme="dark"] .editor { background: #18181b; }
 
 .ed-top {
-  flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--chip);
+  flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--chip);
 }
-.ed-group { display: flex; align-items: center; gap: 3px; }
-.ed-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
-.ed-spacer { flex: 1; }
+.ed-group { display: flex; align-items: center; gap: 2px; }
+.ed-sep { width: 1px; height: 18px; background: var(--border); margin: 0 1px; }
+.ed-spacer { flex: 1; min-width: 2px; }
 
 .ed-tool {
-  display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 2px; padding: 4px 4px; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--text-dim);
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
   transition: background 120ms, color 120ms, border-color 120ms;
 }
+.ed-tool svg { width: 13px; height: 13px; flex: none; }
 .ed-tool:hover { background: var(--chip-hover); color: var(--text); }
 .ed-tool.on { background: var(--accent); color: #fff; }
 
 .ed-swatch {
-  width: 18px; height: 18px; padding: 0; border-radius: 50%; cursor: pointer;
+  width: 15px; height: 15px; padding: 0; border-radius: 50%; cursor: pointer;
   border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(128, 128, 140, 0.45);
   transition: transform 120ms, box-shadow 120ms;
 }
@@ -766,18 +767,54 @@ header .tabs button { flex: 1; }
 }
 :root[data-theme="light"] .ed-swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
 
+.ed-palette-wrap { position: relative; margin-left: 1px; }
+.ed-palette-btn {
+  width: 20px; height: 20px; padding: 0; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--thumb-bg); color: var(--text);
+  display: grid; place-items: center; transition: border-color 120ms, background 120ms;
+}
+.ed-palette-btn:hover { background: var(--chip-hover); border-color: var(--accent); }
+.ed-palette-btn.on { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+.ed-palette-dot {
+  width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgba(128, 128, 140, 0.45);
+}
+.ed-palette-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 25;
+  width: 248px; max-height: 290px; overflow-y: auto; padding: 10px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--fallback-bg);
+  box-shadow: 0 12px 28px var(--shadow); display: flex; flex-direction: column; gap: 8px;
+}
+.ed-palette-pop-head { font-size: 12px; font-weight: 700; color: var(--text); }
+.ed-palette-empty { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-dim); }
+.ed-palette-groups { display: flex; flex-direction: column; gap: 8px; }
+.ed-palette-group { display: flex; flex-direction: column; gap: 4px; }
+.ed-palette-gname { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.ed-palette-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.ed-palette-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--thumb-bg); color: var(--text);
+  font: inherit; font-size: 11.5px; cursor: pointer; max-width: 100%;
+  transition: border-color 120ms, background 120ms;
+}
+.ed-palette-chip:hover { background: var(--chip-hover); border-color: var(--accent); }
+.ed-palette-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ed-palette-chip-dot {
+  flex: none; width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgba(128, 128, 140, 0.4);
+}
+
 .ed-sizes { padding: 2px; border-radius: 6px; background: var(--thumb-bg); border: 1px solid var(--border); }
 .ed-sizes button {
-  font: inherit; font-size: 11.5px; font-weight: 600; color: var(--text-dim); background: transparent;
-  border: 0; border-radius: 4px; padding: 3px 6px; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 11px; font-weight: 600; color: var(--text-dim); background: transparent;
+  border: 0; border-radius: 4px; padding: 2px 4px; cursor: pointer; white-space: nowrap;
 }
 .ed-sizes button.on { background: var(--chip-hover); color: var(--text); }
 
 .ed-btn {
-  font: inherit; font-size: 12px; color: var(--text); background: var(--chip-hover);
-  border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 11.5px; color: var(--text); background: var(--chip-hover);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; cursor: pointer; white-space: nowrap;
   transition: filter 120ms, opacity 120ms;
 }
+.ed-top .ed-btn { font-size: 11px; padding: 4px 6px; }
 .ed-btn:hover:not(:disabled) { filter: brightness(1.12); }
 .ed-btn:disabled { opacity: 0.42; cursor: default; }
 .ed-btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
@@ -786,9 +823,18 @@ header .tabs button { flex: 1; }
 
 .ed-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .ed-stage {
-  flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center;
+  position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center;
   padding: 20px; overflow: hidden;
   background: radial-gradient(circle at center, rgba(128, 128, 140, 0.08), transparent 75%);
+}
+.ed-crop-bar {
+  position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--fallback-bg);
+  box-shadow: 0 10px 28px var(--shadow); white-space: nowrap;
+}
+.ed-crop-dim {
+  font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-dim); padding: 0 4px;
 }
 .ed-canvas-wrap {
   position: relative; display: flex; align-items: center; justify-content: center;
