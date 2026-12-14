@@ -28,7 +28,7 @@ export type Annotation =
   | { kind: "mosaic"; x: number; y: number; w: number; h: number; size: StrokeSize }
   | { kind: "highlight"; x: number; y: number; w: number; h: number; color: string }
   | { kind: "step"; x: number; y: number; num: number; color: string; size: StrokeSize }
-  | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize };
+  | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize; bg?: boolean };
 
 export interface Box {
   x: number;
@@ -61,6 +61,7 @@ export const EDITOR_COLORS: { hex: string; label: string }[] = [
   { hex: "#22C55E", label: "通過綠" },
   { hex: "#3B82F6", label: "簡報藍" },
   { hex: "#18181B", label: "炭黑" },
+  { hex: "#FFFFFF", label: "純白" },
 ];
 
 export const BEAUTIFY_PRESETS: { id: Exclude<PresetId, "custom">; label: string; desc: string; config: BeautifyConfig }[] = [
@@ -217,14 +218,25 @@ function estimateLineWidth(line: string, fontPx: number): number {
   return w;
 }
 
+/** 文字標註是否顯示實心膠囊底色(省略時預設為 true,向下相容既有資料) */
+export function hasTextBg(a: Extract<Annotation, { kind: "text" }>): boolean {
+  return a.bg !== false;
+}
+
+function isLightFill(hex: string): boolean {
+  const up = hex.toUpperCase();
+  return up === "#FACC15" || up === "#FFFFFF";
+}
+
 function measureTextBox(
   a: Extract<Annotation, { kind: "text" }>,
   scale: number,
   ctx?: CanvasRenderingContext2D | null,
 ): { boxW: number; boxH: number; fontPx: number; padX: number; padY: number; lineH: number; lines: string[] } {
   const fontPx = textFontPx(a.size, scale);
-  const padX = Math.round(fontPx * 0.48);
-  const padY = Math.round(fontPx * 0.28);
+  const withBg = hasTextBg(a);
+  const padX = Math.round(fontPx * (withBg ? 0.48 : 0.16));
+  const padY = Math.round(fontPx * (withBg ? 0.28 : 0.1));
   const lineH = Math.round(fontPx * 1.32);
   const lines = (a.text.trim() || " ").split("\n");
   let maxW = 0;
@@ -605,10 +617,10 @@ function drawStepBadge(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { k
 
   ctx.shadowColor = "transparent";
   ctx.lineWidth = Math.max(1.5, 2.2 * scale);
-  ctx.strokeStyle = "#ffffff";
+  ctx.strokeStyle = a.color.toUpperCase() === "#FFFFFF" ? "rgba(24, 24, 27, 0.38)" : "#ffffff";
   ctx.stroke();
 
-  ctx.fillStyle = a.color === "#FACC15" ? "#18181B" : "#ffffff";
+  ctx.fillStyle = isLightFill(a.color) ? "#18181B" : "#ffffff";
   ctx.font = `700 ${fontPx}px "Segoe UI", "Microsoft JhengHei UI", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -620,22 +632,42 @@ function drawTextTag(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kin
   const text = a.text.trim();
   if (!text) return;
   const { boxW, boxH, fontPx, padX, padY, lineH, lines } = measureTextBox(a, scale, ctx);
+  const withBg = hasTextBg(a);
 
   ctx.save();
   ctx.font = `700 ${fontPx}px "Segoe UI", "Microsoft JhengHei UI", sans-serif`;
-  ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
-  ctx.shadowBlur = 8 * scale;
-  ctx.shadowOffsetY = 2 * scale;
-  traceRoundedRect(ctx, a.x, a.y, boxW, boxH, Math.round(fontPx * 0.32));
-  ctx.fillStyle = a.color;
-  ctx.fill();
-
-  ctx.shadowColor = "transparent";
-  ctx.fillStyle = a.color === "#FACC15" ? "#18181B" : "#ffffff";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i], a.x + padX, a.y + padY + i * lineH + fontPx * 0.12);
+
+  if (withBg) {
+    ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
+    ctx.shadowBlur = 8 * scale;
+    ctx.shadowOffsetY = 2 * scale;
+    traceRoundedRect(ctx, a.x, a.y, boxW, boxH, Math.round(fontPx * 0.32));
+    ctx.fillStyle = a.color;
+    ctx.fill();
+
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = isLightFill(a.color) ? "#18181B" : "#ffffff";
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], a.x + padX, a.y + padY + i * lineH + fontPx * 0.12);
+    }
+  } else {
+    // 無底色純文字:所選顏色當字色,先畫淡淡對比外邊確保在深淺截圖上都清楚不糊
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(2, Math.round(fontPx * 0.14));
+    ctx.strokeStyle = isLightFill(a.color) ? "rgba(24, 24, 27, 0.78)" : "rgba(255, 255, 255, 0.92)";
+    ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+    ctx.shadowBlur = 3 * scale;
+    ctx.shadowOffsetY = 1 * scale;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.strokeText(lines[i], a.x + padX, a.y + padY + i * lineH + fontPx * 0.12);
+    }
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = a.color;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], a.x + padX, a.y + padY + i * lineH + fontPx * 0.12);
+    }
   }
   ctx.restore();
 }

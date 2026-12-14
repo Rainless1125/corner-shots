@@ -165,3 +165,63 @@ test("選取與移動工具(V):可選取拖曳移動、改色、雙擊修改文�
   await expect(page.locator(".ed-sel-hint")).toContainText("已選取");
 });
 
+test("文字標註底色開關:可切換「底色／純字」並支援選取後即時切換、復原與記憶偏好", async ({ app, page }) => {
+  await page.setViewportSize({ width: 1040, height: 700 });
+  await app.open(
+    { editorImage: { rev: 1, name: "text_bg.png", width: 800, height: 500 } },
+    "/?view=editor",
+  );
+  const canvas = page.locator("canvas.ed-canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+
+  // 預設在「框選」工具不顯示文字背景切換;切到「文字(6)」才顯示,且預設為「底色」
+  const bgGroup = page.getByRole("radiogroup", { name: "文字背景樣式" });
+  await expect(bgGroup).toHaveCount(0);
+  await page.keyboard.press("6");
+  await expect(bgGroup).toBeVisible();
+  await expect(bgGroup.getByRole("radio", { name: "底色" })).toHaveAttribute("aria-checked", "true");
+
+  // 切換為「純字」(無底色),放置文字並檢查左上角邊緣像素保持底圖藍色(未填滿紅色膠囊底)
+  await bgGroup.getByRole("radio", { name: "純字" }).click();
+  await expect(bgGroup.getByRole("radio", { name: "純字" })).toHaveAttribute("aria-checked", "true");
+  await page.mouse.click(box.x + 80, box.y + 80);
+  await expect(page.getByLabel("文字加上底色")).not.toBeChecked();
+  await page.locator(".ed-text-input").fill("無底色文字");
+  await page.locator(".ed-text-input").press("Enter");
+  await expect(page.locator(".ed-count")).toHaveText("已標註 1 處");
+
+  const sampleRgb = async (imgX: number, imgY: number) =>
+    canvas.evaluate((el, [x, y]) => {
+      const ctx = (el as HTMLCanvasElement).getContext("2d")!;
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      return [d[0], d[1], d[2]];
+    }, [imgX, imgY] as const);
+
+  // 原圖是 #3b82f6 (59, 130, 246),純字左上內角像素不應被填成簡報紅 (#EF4444 -> r≈239)
+  const scaleX = 800 / box.width;
+  const scaleY = 500 / box.height;
+  const cornerX = Math.round(80 * scaleX) + 4;
+  const cornerY = Math.round(80 * scaleY) + 4;
+  const plainRgb = await sampleRgb(cornerX, cornerY);
+  expect(plainRgb[2]).toBeGreaterThan(plainRgb[0]); // 仍為原圖偏藍背景,而非紅色底框
+
+  // 切到「選取(V)」點中該純字 → 頂部顯示「純字」選中 → 點「底色」即時加上實心紅底
+  await page.keyboard.press("v");
+  await page.mouse.click(box.x + 110, box.y + 94);
+  await expect(bgGroup).toBeVisible();
+  await expect(bgGroup.getByRole("radio", { name: "純字" })).toHaveAttribute("aria-checked", "true");
+  await bgGroup.getByRole("radio", { name: "底色" }).click();
+  await expect(bgGroup.getByRole("radio", { name: "底色" })).toHaveAttribute("aria-checked", "true");
+
+  // 加上底色後,同一個左上角像素變成實心簡報紅(r > b)
+  const pillRgb = await sampleRgb(cornerX, cornerY);
+  expect(pillRgb[0]).toBeGreaterThan(200);
+  expect(pillRgb[0]).toBeGreaterThan(pillRgb[2]);
+
+  // Ctrl+Z 復原 → 變回「純字」
+  await page.keyboard.press("Control+z");
+  await expect(bgGroup.getByRole("radio", { name: "純字" })).toHaveAttribute("aria-checked", "true");
+});
+
+
