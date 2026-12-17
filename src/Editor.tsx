@@ -13,6 +13,7 @@ import {
   clampCropBox,
   computeFrameLayout,
   fitCropToRatio,
+  hasStampBadge,
   hasTextBg,
   hitTestAnnotation,
   hitTestCropCorner,
@@ -27,6 +28,7 @@ import {
   resizeCropBox,
   snapLinePoint,
   snapRectEnd,
+  stampSizePx,
   translateAnnotation,
   translateCropBox,
   type Annotation,
@@ -39,6 +41,14 @@ import {
   type StrokeSize,
   type ToolId,
 } from "./lib/editorEngine";
+import {
+  QUICK_STAMP_IDS,
+  STAMP_CATEGORIES,
+  STAMP_ICONS,
+  getStampIcon,
+  isStampIconId,
+  type StampIconId,
+} from "./lib/stampIcons";
 
 interface EditorImageInfo {
   rev: number;
@@ -88,6 +98,8 @@ const EMPTY_SNAPSHOT: EditorSnapshot = { annotations: [], crop: null };
 const EMPTY_HISTORY: HistoryState = { past: [], present: EMPTY_SNAPSHOT, future: [] };
 const BEAUTIFY_KEY = "corner-shots.editor.beautify";
 const TEXT_BG_KEY = "corner-shots.editor.textBg";
+const STAMP_ICON_KEY = "corner-shots.editor.stampIcon";
+const STAMP_BADGE_KEY = "corner-shots.editor.stampBadge";
 
 function loadTextBg(): boolean {
   try {
@@ -99,6 +111,44 @@ function loadTextBg(): boolean {
 
 function saveTextBg(on: boolean) {
   try { localStorage.setItem(TEXT_BG_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+}
+
+function loadStampIcon(): StampIconId {
+  try {
+    const v = localStorage.getItem(STAMP_ICON_KEY);
+    if (v && isStampIconId(v)) return v;
+  } catch { /* ignore */ }
+  return "check";
+}
+
+function saveStampIcon(id: StampIconId) {
+  try { localStorage.setItem(STAMP_ICON_KEY, id); } catch { /* ignore */ }
+}
+
+function loadStampBadge(): boolean {
+  try {
+    return localStorage.getItem(STAMP_BADGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveStampBadge(on: boolean) {
+  try { localStorage.setItem(STAMP_BADGE_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+}
+
+function closestStrokeSize(px: number, scale: number): StrokeSize {
+  const candidates: StrokeSize[] = ["sm", "md", "lg"];
+  let best: StrokeSize = "md";
+  let bestDiff = Infinity;
+  for (const s of candidates) {
+    const d = Math.abs(stampSizePx(s, scale) - px);
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = s;
+    }
+  }
+  return best;
 }
 
 function loadBeautify(): BeautifyConfig {
@@ -146,7 +196,7 @@ function sameBox(a: Box | null, b: Box | null): boolean {
 }
 
 const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
-  { id: "select", label: "選取", key: "V", hint: "選取並拖曳移動、縮放、改色或刪除單一標註；雙擊文字可修改" },
+  { id: "select", label: "選取", key: "V", hint: "選取並拖曳移動、縮放、改色或刪除單一標註；畫布右鍵或 Esc 可隨時快速切回" },
   { id: "rect", label: "框選", key: "1", hint: "畫重點方框 (按住 Shift 畫正方形)" },
   { id: "arrow", label: "箭頭", key: "2", hint: "畫指向箭頭 (按住 Shift 鎖定 45°)" },
   { id: "mosaic", label: "馬賽克", key: "3", hint: "框選遮蔽敏感資訊" },
@@ -154,6 +204,7 @@ const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
   { id: "highlight", label: "螢光", key: "5", hint: "半透明螢光標記文字或欄位" },
   { id: "text", label: "文字", key: "6", hint: "點擊畫面加上文字標籤 (可切換底色／純字)" },
   { id: "spotlight", label: "聚光", key: "7", hint: "框選聚焦區域，自動壓暗周圍突顯重點 (可畫多區)" },
+  { id: "stamp", label: "圖示", key: "8", hint: "點擊插入 32 種常用辦公與簡報圖示 (支援選色與純圖示／圓底徽章)" },
   { id: "crop", label: "裁切", key: "C", hint: "非破壞性裁切圖片，支援自由或 16:9 / 4:3 / 1:1 比例" },
 ];
 
@@ -163,7 +214,20 @@ const SIZES: { id: StrokeSize; label: string }[] = [
   { id: "lg", label: "粗" },
 ];
 
-function ToolIcon({ id }: { id: ToolId }) {
+function StampIconSvg({ id, size = 16 }: { id: StampIconId; size?: number }) {
+  const def = getStampIcon(id);
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      {def.fills?.map((d, i) => <path key={`f${i}`} d={d} fill="currentColor" />)}
+      {def.strokes?.map((d, i) => (
+        <path key={`s${i}`} d={d} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+      ))}
+      {def.dots?.map(([cx, cy, r], i) => <circle key={`d${i}`} cx={cx} cy={cy} r={r} fill="currentColor" />)}
+    </svg>
+  );
+}
+
+function ToolIcon({ id, stampIcon }: { id: ToolId; stampIcon?: StampIconId }) {
   const p = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
   switch (id) {
     case "select":
@@ -213,6 +277,8 @@ function ToolIcon({ id }: { id: ToolId }) {
       );
     case "text":
       return <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 4h9M8 4v8.5M6 12.5h4" {...p} /></svg>;
+    case "stamp":
+      return <StampIconSvg id={stampIcon ?? "check"} size={14} />;
     case "crop":
       return (
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -231,6 +297,9 @@ export default function Editor() {
   const [color, setColor] = useState<string>(EDITOR_COLORS[0].hex);
   const [size, setSize] = useState<StrokeSize>("md");
   const [textBg, setTextBg] = useState<boolean>(loadTextBg);
+  const [stampIcon, setStampIcon] = useState<StampIconId>(loadStampIcon);
+  const [stampBadge, setStampBadge] = useState<boolean>(loadStampBadge);
+  const [stampMenuOpen, setStampMenuOpen] = useState(false);
   const [beautify, setBeautify] = useState<BeautifyConfig>(loadBeautify);
 
   const [palettes, setPalettes] = useState<EditorPalette[]>([]);
@@ -258,6 +327,7 @@ export default function Editor() {
   const prevToolRef = useRef<ToolId>("rect");
   const textInputRef = useRef<HTMLTextAreaElement>(null);
   const paletteWrapRef = useRef<HTMLDivElement>(null);
+  const stampBarRef = useRef<HTMLDivElement>(null);
   const statusTimerRef = useRef<number>();
 
   const annotations = history.present.annotations;
@@ -304,17 +374,21 @@ export default function Editor() {
     return () => { un.then((f) => f()); };
   }, [reloadPalettes]);
 
-  // 點擊色票庫浮窗外部自動收起
+  // 點擊色票庫或圖示總覽浮窗外部自動收起
   useEffect(() => {
-    if (!paletteOpen) return;
+    if (!paletteOpen && !stampMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (paletteWrapRef.current && !paletteWrapRef.current.contains(e.target as Node)) {
+      const node = e.target as Node;
+      if (paletteOpen && paletteWrapRef.current && !paletteWrapRef.current.contains(node)) {
         setPaletteOpen(false);
+      }
+      if (stampMenuOpen && stampBarRef.current && !stampBarRef.current.contains(node)) {
+        setStampMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [paletteOpen]);
+  }, [paletteOpen, stampMenuOpen]);
 
   // 載入原圖資訊與監聽切換新圖事件
   const acceptNewImage = useCallback((next: EditorImageInfo | null) => {
@@ -325,6 +399,7 @@ export default function Editor() {
     setTextDraft(null);
     setCropDraft(null);
     setCropRatio("free");
+    setStampMenuOpen(false);
     setTool((t) => (t === "crop" ? "rect" : t));
     setLoadError(null);
     setStatus(null);
@@ -435,12 +510,19 @@ export default function Editor() {
 
   const syncToolbarTo = (a: Annotation) => {
     if ("color" in a) setColor(a.color);
-    if ("size" in a) setSize(a.size);
+    if (a.kind === "stamp") {
+      setStampIcon(a.icon);
+      setStampBadge(hasStampBadge(a));
+      setSize(closestStrokeSize(a.size, layout.scale));
+    } else if ("size" in a) {
+      setSize(a.size);
+    }
     if (a.kind === "text") setTextBg(hasTextBg(a));
   };
 
   const selectTool = useCallback((next: ToolId) => {
     setPaletteOpen(false);
+    setStampMenuOpen(false);
     if (next === "crop") {
       if (tool !== "crop") prevToolRef.current = tool;
       setSelectedIdx(null);
@@ -457,6 +539,10 @@ export default function Editor() {
     setTool(next);
     if (next !== "select") setSelectedIdx(null);
     if (next === "text") setTextBg(loadTextBg());
+    if (next === "stamp") {
+      setStampIcon(loadStampIcon());
+      setStampBadge(loadStampBadge());
+    }
     if (next === "highlight") {
       setColor((c) => (c === "#18181B" || c === "#FFFFFF" ? "#FACC15" : c));
     }
@@ -509,7 +595,19 @@ export default function Editor() {
     setSize(s);
     if (validSelected !== null) {
       const cur = annotations[validSelected];
-      if ("size" in cur && cur.size !== s) {
+      if (cur.kind === "stamp") {
+        const nextSize = stampSizePx(s, layout.scale);
+        if (cur.size !== nextSize) {
+          const half = nextSize / 2;
+          const updated: Annotation = {
+            ...cur,
+            size: nextSize,
+            x: Math.max(Math.min(half, imgW / 2), Math.min(Math.max(imgW - half, imgW / 2), cur.x)),
+            y: Math.max(Math.min(half, imgH / 2), Math.min(Math.max(imgH - half, imgH / 2), cur.y)),
+          };
+          commitAnnotations(annotations.map((a, i) => (i === validSelected ? updated : a)));
+        }
+      } else if ("size" in cur && cur.size !== s) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, size: s } : a));
         commitAnnotations(next);
       }
@@ -524,6 +622,29 @@ export default function Editor() {
       if (cur.kind === "text" && hasTextBg(cur) !== bg) {
         const next = annotations.map((a, i) => (i === validSelected ? { ...cur, bg } : a));
         commitAnnotations(next);
+      }
+    }
+  };
+
+  const chooseStampIcon = (icon: StampIconId) => {
+    setStampIcon(icon);
+    saveStampIcon(icon);
+    setStampMenuOpen(false);
+    if (validSelected !== null) {
+      const cur = annotations[validSelected];
+      if (cur.kind === "stamp" && cur.icon !== icon) {
+        commitAnnotations(annotations.map((a, i) => (i === validSelected ? { ...cur, icon } : a)));
+      }
+    }
+  };
+
+  const chooseStampBadge = (badge: boolean) => {
+    setStampBadge(badge);
+    saveStampBadge(badge);
+    if (validSelected !== null) {
+      const cur = annotations[validSelected];
+      if (cur.kind === "stamp" && hasStampBadge(cur) !== badge) {
+        commitAnnotations(annotations.map((a, i) => (i === validSelected ? { ...cur, badge } : a)));
       }
     }
   };
@@ -666,8 +787,33 @@ export default function Editor() {
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 || !loadedImg) return;
+    if (!loadedImg) return;
+
+    // 畫布右鍵:單手快速切回選取模式;若正好點在標註上則直接選中它方便移動／刪除
+    if (e.button === 2) {
+      if (isCropping) return;
+      e.preventDefault();
+      setPaletteOpen(false);
+      setStampMenuOpen(false);
+      dragStartRef.current = null;
+      transformRef.current = null;
+      setDraft(null);
+      const list = textDraft ? commitTextDraft() : annotations;
+      const pt = pointerToImage(e);
+      const hit = hitTestAnnotation(list, pt.x, pt.y, layout.scale, measureCtx());
+      setTool("select");
+      if (hit !== null) {
+        setSelectedIdx(hit);
+        syncToolbarTo(list[hit]);
+      } else {
+        setSelectedIdx(null);
+      }
+      return;
+    }
+
+    if (e.button !== 0) return;
     setPaletteOpen(false);
+    setStampMenuOpen(false);
     if (textDraft) commitTextDraft();
     const pt = pointerToImage(e);
 
@@ -732,6 +878,14 @@ export default function Editor() {
 
     if (tool === "step") {
       commitAnnotation({ kind: "step", x: pt.x, y: pt.y, num: nextStep, color, size });
+      return;
+    }
+    if (tool === "stamp") {
+      const stampPx = stampSizePx(size, layout.scale);
+      const half = stampPx / 2;
+      const sx = Math.max(Math.min(half, imgW / 2), Math.min(Math.max(imgW - half, imgW / 2), pt.x));
+      const sy = Math.max(Math.min(half, imgH / 2), Math.min(Math.max(imgH - half, imgH / 2), pt.y));
+      commitAnnotation({ kind: "stamp", icon: stampIcon, x: sx, y: sy, size: stampPx, color, badge: stampBadge });
       return;
     }
     if (tool === "text") {
@@ -847,7 +1001,17 @@ export default function Editor() {
     const pt = pointerToImage(e);
     const final = buildDragAnnotation(start.x, start.y, pt.x, pt.y, e.shiftKey);
     setDraft(null);
-    if (final) commitAnnotation(final);
+    if (final && isMeaningfulAnnotation(final, layout.scale)) {
+      commitAnnotation(final);
+      return;
+    }
+    // 拖曳型工具下「只點一下沒拖曳」且剛好命中既有標註 → 順手切回選取並選中它
+    const hit = hitTestAnnotation(annotations, pt.x, pt.y, layout.scale, measureCtx());
+    if (hit !== null) {
+      setTool("select");
+      setSelectedIdx(hit);
+      syncToolbarTo(annotations[hit]);
+    }
   };
 
   // 選取模式下雙擊文字標籤 → 就地重新編輯文字
@@ -954,7 +1118,7 @@ export default function Editor() {
     }
   }, [busy, exportPngBase64, flashStatus]);
 
-  // 快捷鍵:V/1~7/C 切工具、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調、裁切 Enter/Esc
+  // 快捷鍵:V/1~8/C 切工具、Esc 分層退回選取、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調、裁切 Enter/Esc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -992,19 +1156,38 @@ export default function Editor() {
           return;
         }
         if (e.key === "Escape") {
-          setPaletteOpen(false);
-          dragStartRef.current = null;
-          transformRef.current = null;
-          setDraft(null);
+          e.preventDefault();
+          // 分層退回:先關浮窗 → 再取消拖曳中草稿 → 再從繪圖工具退回選取模式 → 最後取消選取
+          if (paletteOpen || stampMenuOpen) {
+            setPaletteOpen(false);
+            setStampMenuOpen(false);
+            return;
+          }
+          if (draft || dragStartRef.current || transformRef.current) {
+            dragStartRef.current = null;
+            transformRef.current = null;
+            setDraft(null);
+            return;
+          }
+          if (tool !== "select") {
+            selectTool("select");
+            return;
+          }
           setSelectedIdx(null);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, copyImage, saveAs, selectTool, validSelected, deleteSelected, annotations, imgW, imgH, layout.scale, commitAnnotations, isCropping, applyCrop, cancelCrop]);
+  }, [undo, redo, copyImage, saveAs, selectTool, validSelected, deleteSelected, annotations, imgW, imgH, layout.scale, commitAnnotations, isCropping, applyCrop, cancelCrop, paletteOpen, stampMenuOpen, draft, tool]);
 
   const activePresetDesc = BEAUTIFY_PRESETS.find((p) => p.id === beautify.preset)?.desc ?? "已自訂簡報外框參數";
+  const showStampBar = (tool === "stamp" || selectedItem?.kind === "stamp") && !isCropping;
+  const activeStampIcon = selectedItem?.kind === "stamp" ? selectedItem.icon : stampIcon;
+  const activeStampBadge = selectedItem?.kind === "stamp" ? hasStampBadge(selectedItem) : stampBadge;
+  const quickStamps: StampIconId[] = QUICK_STAMP_IDS.includes(activeStampIcon)
+    ? [...QUICK_STAMP_IDS]
+    : [...QUICK_STAMP_IDS, activeStampIcon];
 
   return (
     <div className="editor">
@@ -1019,7 +1202,7 @@ export default function Editor() {
               aria-pressed={tool === t.id}
               onClick={() => selectTool(t.id)}
             >
-              <ToolIcon id={t.id} />
+              <ToolIcon id={t.id} stampIcon={activeStampIcon} />
               <span>{t.id === "step" ? `${t.label} #${nextStep}` : t.label}</span>
             </button>
           ))}
@@ -1162,6 +1345,7 @@ export default function Editor() {
                 className={`ed-canvas tool-${tool}`}
                 style={tool === "select" ? { cursor: selectCursor } : isCropping ? { cursor: cropCursor } : undefined}
                 onMouseDown={(e) => { if (tool === "text") e.preventDefault(); }}
+                onContextMenu={(e) => e.preventDefault()}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -1219,6 +1403,94 @@ export default function Editor() {
               <button type="button" className="ed-btn" onClick={resetCropDraft} title="恢復成完整原圖範圍">重設</button>
               <button type="button" className="ed-btn" onClick={cancelCrop} title="取消裁切 (Esc)">取消</button>
               <button type="button" className="ed-btn primary" onClick={applyCrop} title="套用裁切 (Enter)">套用裁切</button>
+            </div>
+          )}
+
+          {showStampBar && (
+            <div className="ed-stamp-wrap" ref={stampBarRef}>
+              {stampMenuOpen && (
+                <div className="ed-stamp-pop" role="dialog" aria-label="全部常用圖示">
+                  <div className="ed-stamp-pop-head">
+                    <span>常用辦公與簡報圖示</span>
+                    <small>共 {STAMP_ICONS.length} 種 · 可搭配上方色盤與常用色票庫變色</small>
+                  </div>
+                  <div className="ed-stamp-cats">
+                    {STAMP_CATEGORIES.map((cat) => (
+                      <div key={cat.id} className="ed-stamp-cat">
+                        <div className="ed-stamp-cat-name">{cat.label}</div>
+                        <div className="ed-stamp-grid">
+                          {STAMP_ICONS.filter((it) => it.category === cat.id).map((it) => (
+                            <button
+                              key={it.id}
+                              type="button"
+                              className={`ed-stamp-cell ${activeStampIcon === it.id ? "on" : ""}`}
+                              title={it.label}
+                              aria-label={it.label}
+                              aria-pressed={activeStampIcon === it.id}
+                              onClick={() => chooseStampIcon(it.id)}
+                            >
+                              <StampIconSvg id={it.id} size={18} />
+                              <span>{it.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="ed-stamp-bar" role="toolbar" aria-label="常用圖示選項">
+                <div className="ed-group" role="group" aria-label="快捷圖示">
+                  {quickStamps.map((id) => {
+                    const def = getStampIcon(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`ed-stamp-btn ${activeStampIcon === id ? "on" : ""}`}
+                        title={def.label}
+                        aria-label={def.label}
+                        aria-pressed={activeStampIcon === id}
+                        onClick={() => chooseStampIcon(id)}
+                      >
+                        <StampIconSvg id={id} size={16} />
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className={`ed-btn ed-stamp-more ${stampMenuOpen ? "primary" : ""}`}
+                  aria-expanded={stampMenuOpen}
+                  title="展開全部 32 種辦公與簡報圖示"
+                  onClick={() => setStampMenuOpen((v) => !v)}
+                >
+                  全部 {STAMP_ICONS.length} {stampMenuOpen ? "▾" : "▴"}
+                </button>
+                <div className="ed-sep" />
+                <div className="ed-group ed-sizes" role="radiogroup" aria-label="圖示背景樣式">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!activeStampBadge}
+                    className={!activeStampBadge ? "on" : ""}
+                    title="無底色純向量圖示（附柔和防吃色外框）"
+                    onClick={() => chooseStampBadge(false)}
+                  >
+                    純圖示
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={activeStampBadge}
+                    className={activeStampBadge ? "on" : ""}
+                    title="實心圓底徽章，壓在複雜截圖上最醒目"
+                    onClick={() => chooseStampBadge(true)}
+                  >
+                    圓底徽章
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1305,11 +1577,13 @@ export default function Editor() {
           {info && <span>{info.name} · 輸出 {layout.outW} × {layout.outH}</span>}
           {crop && <span className="ed-count">已裁切</span>}
           {annotations.length > 0 && <span className="ed-count">已標註 {annotations.length} 處</span>}
-          {selectedItem && (
+          {selectedItem ? (
             <span className="ed-sel-hint">
               已選取(拖曳移動／調整大小 · Delete 刪除{selectedItem.kind === "text" ? " · 雙擊改字" : ""})
             </span>
-          )}
+          ) : !status && !isCropping && tool !== "select" ? (
+            <span className="ed-sel-hint">右鍵 / Esc 快速回選取</span>
+          ) : null}
           {status && <span className={`msg ${status.kind}`}>{status.text}</span>}
         </div>
         <div className="ed-actions">

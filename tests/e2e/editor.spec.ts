@@ -298,3 +298,89 @@ test("標註 2.0:支援裁切與比例鎖定(C)、聚光燈聚焦(7)與常用色
   await expect(page.getByRole("radio", { name: "底色" })).toBeVisible();
   expect((await topBar.boundingBox())!.height).toBeLessThan(56);
 });
+
+test("快速回選取模式(右鍵 / Esc / 單點既有標註)與 32 種辦公圖示(8)支援選色與純圖示／圓底徽章", async ({ app, page }) => {
+  await page.setViewportSize({ width: 1040, height: 700 });
+  await app.open(
+    {
+      editorImage: { rev: 1, name: "mail_guide.png", width: 800, height: 500 },
+      palettes: [
+        {
+          id: 1,
+          name: "公司品牌色",
+          colors: [{ hex: "#0F766E", name: "品牌青", r: 15, g: 118, b: 110 }],
+        },
+      ],
+    },
+    "/?view=editor",
+  );
+  const canvas = page.locator("canvas.ed-canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+
+  // 1. 驗證 10 個工具全列時頂部工具列在 1040px 下維持單列不換行
+  const topBar = page.locator("header.ed-top");
+  expect((await topBar.boundingBox())!.height).toBeLessThan(56);
+
+  // 2. 切到圖示工具(8) → 驗證底部浮動列與全部 32 種圖示總覽
+  await page.keyboard.press("8");
+  const stampBar = page.getByRole("toolbar", { name: "常用圖示選項" });
+  await expect(stampBar).toBeVisible();
+
+  await stampBar.getByRole("button", { name: /全部 32/ }).click();
+  const pop = page.getByRole("dialog", { name: "全部常用圖示" });
+  await expect(pop).toBeVisible();
+  await expect(pop.locator(".ed-stamp-cat")).toHaveCount(4);
+  await expect(pop.locator(".ed-stamp-cell")).toHaveCount(32);
+
+  // Esc 先關閉圖示浮窗,仍維持在圖示工具
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "圖示" })).toHaveAttribute("aria-pressed", "true");
+
+  // 再開浮窗選擇「信件」並套用公司品牌色 #0F766E,切換為「圓底徽章」蓋章
+  await stampBar.getByRole("button", { name: /全部 32/ }).click();
+  await pop.getByRole("button", { name: "信件" }).click();
+  await expect(pop).toHaveCount(0);
+  await stampBar.getByRole("radio", { name: "圓底徽章" }).click();
+
+  await page.getByRole("button", { name: "常用色票庫" }).click();
+  await page.getByRole("button", { name: "品牌青" }).click();
+
+  await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.45);
+  await expect(page.locator(".ed-count")).toHaveText("已標註 1 處");
+
+  // 驗證畫布像素確實渲染出品牌青圓底 (#0F766E -> r=15, g=118, b=110)
+  const stampedRgb = await canvas.evaluate((el) => {
+    const ctx = (el as HTMLCanvasElement).getContext("2d")!;
+    // 徽章圓底邊緣(避開正中央白色信件線條)
+    const d = ctx.getImageData(Math.round(800 * 0.35), Math.round(500 * 0.45) - 16, 1, 1).data;
+    return [d[0], d[1], d[2]];
+  });
+  expect(stampedRgb[1]).toBeGreaterThan(95);
+  expect(stampedRgb[0]).toBeLessThan(60);
+
+  // 3. 畫布右鍵點在剛蓋的圖示上 → 直接切回選取模式並選中它!
+  await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.45, { button: "right" });
+  await expect(page.getByRole("button", { name: "選取" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "刪除" })).toBeVisible();
+  // 選中圖示時底部圖示列仍顯示,且可即時切回「純圖示」並更換為「打勾」
+  await expect(stampBar).toBeVisible();
+  await stampBar.getByRole("radio", { name: "純圖示" }).click();
+  await stampBar.getByRole("button", { name: "打勾" }).click();
+
+  // 4. 切回框選工具(1)後,按 Esc 立即退回選取模式
+  await page.keyboard.press("1");
+  await expect(page.getByRole("button", { name: "框選" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "選取" })).toHaveAttribute("aria-pressed", "true");
+
+  // 5. 在框選工具下,對已放好的圖示「只點一下沒拖曳」→ 自動切回選取並選中它
+  await page.keyboard.press("1");
+  await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.45);
+  await expect(page.getByRole("button", { name: "選取" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "刪除" })).toBeVisible();
+  // 確認沒有誤增極小空框
+  await expect(page.locator(".ed-count")).toHaveText("已標註 1 處");
+});
+
