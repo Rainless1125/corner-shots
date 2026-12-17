@@ -4,8 +4,9 @@
  */
 
 import { parseHex, relativeLuminance } from "./colorPalette.ts";
+import { getStampIcon, type StampIconId } from "./stampIcons.ts";
 
-export type ToolId = "select" | "rect" | "arrow" | "mosaic" | "step" | "highlight" | "spotlight" | "text" | "crop";
+export type ToolId = "select" | "rect" | "arrow" | "mosaic" | "step" | "highlight" | "spotlight" | "text" | "stamp" | "crop";
 export type StrokeSize = "sm" | "md" | "lg";
 export type BgStyle = "transparent" | "white" | "soft-gray" | "slate-blue" | "warm-sunset" | "midnight";
 export type PresetId = "none" | "white-card" | "float-alpha" | "biz-blue" | "dark-card" | "custom";
@@ -21,6 +22,7 @@ export const CROP_RATIOS: { id: CropRatioId; label: string; ratio: number | null
 ];
 
 export const MIN_CROP_SIZE = 24;
+export const MIN_STAMP_SIZE = 18;
 
 export interface BeautifyConfig {
   preset: PresetId;
@@ -42,7 +44,8 @@ export type Annotation =
   | { kind: "highlight"; x: number; y: number; w: number; h: number; color: string }
   | { kind: "spotlight"; x: number; y: number; w: number; h: number }
   | { kind: "step"; x: number; y: number; num: number; color: string; size: StrokeSize }
-  | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize; bg?: boolean };
+  | { kind: "text"; x: number; y: number; text: string; color: string; size: StrokeSize; bg?: boolean }
+  | { kind: "stamp"; icon: StampIconId; x: number; y: number; size: number; color: string; badge?: boolean };
 
 export interface Box {
   x: number;
@@ -195,6 +198,8 @@ export function isMeaningfulAnnotation(a: Annotation, scale: number): boolean {
       return a.text.trim().length > 0;
     case "step":
       return true;
+    case "stamp":
+      return a.size >= 12;
   }
 }
 
@@ -353,6 +358,17 @@ function textFontPx(size: StrokeSize, scale: number): number {
   return Math.round((size === "sm" ? 18 : size === "md" ? 24 : 32) * scale);
 }
 
+/** 依粗細字級與圖片縮放係數計算圖示初始邊長(像素) */
+export function stampSizePx(size: StrokeSize, scale: number): number {
+  const base = size === "sm" ? 32 : size === "md" ? 46 : 64;
+  return Math.max(MIN_STAMP_SIZE, Math.round(base * scale));
+}
+
+/** 圖示標註是否使用實心圓底徽章樣式(預設 false 為純向量圖示) */
+export function hasStampBadge(a: Extract<Annotation, { kind: "stamp" }>): boolean {
+  return a.badge === true;
+}
+
 function estimateLineWidth(line: string, fontPx: number): number {
   let w = 0;
   for (const ch of line) {
@@ -425,10 +441,14 @@ export function annotationBounds(a: Annotation, scale: number, ctx?: CanvasRende
       const m = measureTextBox(a, scale, ctx);
       return { x: a.x, y: a.y, w: m.boxW, h: m.boxH };
     }
+    case "stamp": {
+      const half = a.size / 2;
+      return { x: a.x - half, y: a.y - half, w: a.size, h: a.size };
+    }
   }
 }
 
-/** 取得選中標註可拖曳調整的控制點(方框/馬賽克/螢光/聚光燈為四角、箭頭為頭尾兩端) */
+/** 取得選中標註可拖曳調整的控制點(方框/馬賽克/螢光/聚光燈/圖示為四角、箭頭為頭尾兩端) */
 export function annotationHandles(a: Annotation): HandlePoint[] {
   switch (a.kind) {
     case "rect":
@@ -441,6 +461,15 @@ export function annotationHandles(a: Annotation): HandlePoint[] {
         { id: "sw", x: a.x, y: a.y + a.h },
         { id: "se", x: a.x + a.w, y: a.y + a.h },
       ];
+    case "stamp": {
+      const half = a.size / 2;
+      return [
+        { id: "nw", x: a.x - half, y: a.y - half },
+        { id: "ne", x: a.x + half, y: a.y - half },
+        { id: "sw", x: a.x - half, y: a.y + half },
+        { id: "se", x: a.x + half, y: a.y + half },
+      ];
+    }
     case "arrow":
       return [
         { id: "start", x: a.x1, y: a.y1 },
@@ -485,7 +514,7 @@ function hitsBorder(px: number, py: number, b: Box, tol: number): boolean {
 
 /**
  * 命中測試:回傳滑鼠點中的標註索引(由上層往下層找)。
- * 第一輪優先比對實心物件與空心方框/聚光燈邊緣(避免大框遮住框內的編號或文字),
+ * 第一輪優先比對實心物件與空心方框/聚光燈邊緣(避免大框遮住框內的編號、圖示或文字),
  * 若第一輪皆未命中,第二輪才允許點空心方框或聚光燈內部方便直接拖移。
  */
 export function hitTestAnnotation(
@@ -501,6 +530,11 @@ export function hitTestAnnotation(
       case "step":
         if (Math.hypot(px - a.x, py - a.y) <= stepRadiusPx(a.size, scale) + 6 * scale) return i;
         break;
+      case "stamp": {
+        const half = a.size / 2 + 5 * scale;
+        if (px >= a.x - half && px <= a.x + half && py >= a.y - half && py <= a.y + half) return i;
+        break;
+      }
       case "text": {
         const b = annotationBounds(a, scale, ctx);
         const pad = 4 * scale;
@@ -576,6 +610,14 @@ export function translateAnnotation(
         y: clamp(a.y + dy, Math.min(r, imgH / 2), Math.max(imgH - r, imgH / 2)),
       };
     }
+    case "stamp": {
+      const half = a.size / 2;
+      return {
+        ...a,
+        x: clamp(a.x + dx, Math.min(half, imgW / 2), Math.max(imgW - half, imgW / 2)),
+        y: clamp(a.y + dy, Math.min(half, imgH / 2), Math.max(imgH - half, imgH / 2)),
+      };
+    }
     case "text": {
       const b = annotationBounds(a, scale, ctx);
       return {
@@ -587,7 +629,7 @@ export function translateAnnotation(
   }
 }
 
-/** 拖曳控制點調整方框大小或箭頭起訖點 */
+/** 拖曳控制點調整方框/圖示大小或箭頭起訖點 */
 export function resizeAnnotation(
   a: Annotation,
   handle: HandleId,
@@ -609,6 +651,25 @@ export function resizeAnnotation(
       return { ...a, x2: clamp(end.x, 0, imgW), y2: clamp(end.y, 0, imgH) };
     }
     return a;
+  }
+  if (a.kind === "stamp") {
+    const half = a.size / 2;
+    const anchor =
+      handle === "nw" ? { x: a.x + half, y: a.y + half }
+      : handle === "ne" ? { x: a.x - half, y: a.y + half }
+      : handle === "sw" ? { x: a.x + half, y: a.y - half }
+      : { x: a.x - half, y: a.y - half };
+    const next = normalizeCropDrag(anchor.x, anchor.y, cx, cy, imgW, imgH, 1);
+    const maxSide = Math.max(MIN_STAMP_SIZE, Math.min(imgW, imgH));
+    const side = clamp(Math.min(next.w, next.h), MIN_STAMP_SIZE, maxSide);
+    if (next.w < MIN_STAMP_SIZE || next.h < MIN_STAMP_SIZE) return a;
+    const nh = side / 2;
+    return {
+      ...a,
+      size: side,
+      x: clamp(next.x + nh, Math.min(nh, imgW / 2), Math.max(imgW - nh, imgW / 2)),
+      y: clamp(next.y + nh, Math.min(nh, imgH / 2), Math.max(imgH - nh, imgH / 2)),
+    };
   }
   if (a.kind === "rect" || a.kind === "mosaic" || a.kind === "highlight" || a.kind === "spotlight") {
     const left = a.x;
@@ -820,6 +881,114 @@ function drawTextTag(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kin
     ctx.fillStyle = a.color;
     for (let i = 0; i < lines.length; i++) {
       ctx.fillText(lines[i], a.x + padX, a.y + padY + i * lineH + fontPx * 0.12);
+    }
+  }
+  ctx.restore();
+}
+
+const pathCache = new Map<string, Path2D>();
+function getCachedPath(d: string): Path2D {
+  let p = pathCache.get(d);
+  if (!p) {
+    p = new Path2D(d);
+    pathCache.set(d, p);
+  }
+  return p;
+}
+
+function drawStamp(ctx: CanvasRenderingContext2D, a: Extract<Annotation, { kind: "stamp" }>, scale: number) {
+  const def = getStampIcon(a.icon);
+  const badge = hasStampBadge(a);
+
+  ctx.save();
+  if (badge) {
+    const r = a.size / 2;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+    ctx.shadowBlur = 6 * scale;
+    ctx.shadowOffsetY = 2 * scale;
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = a.color;
+    ctx.fill();
+
+    ctx.shadowColor = "transparent";
+    ctx.lineWidth = Math.max(1.5, 2.2 * scale);
+    ctx.strokeStyle = a.color.toUpperCase() === "#FFFFFF" ? "rgba(24, 24, 27, 0.38)" : "#ffffff";
+    ctx.stroke();
+
+    const inner = a.size * 0.62;
+    const s = inner / 24;
+    const fg = isLightFill(a.color) ? "#18181B" : "#ffffff";
+    ctx.translate(a.x - inner / 2, a.y - inner / 2);
+    ctx.scale(s, s);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (def.fills) {
+      ctx.fillStyle = fg;
+      for (const d of def.fills) ctx.fill(getCachedPath(d));
+    }
+    if (def.strokes) {
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2.3;
+      for (const d of def.strokes) ctx.stroke(getCachedPath(d));
+    }
+    if (def.dots) {
+      ctx.fillStyle = fg;
+      for (const [cx, cy, dr] of def.dots) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    const s = a.size / 24;
+    const halo = isLightFill(a.color) ? "rgba(24, 24, 27, 0.72)" : "rgba(255, 255, 255, 0.92)";
+    ctx.translate(a.x - a.size / 2, a.y - a.size / 2);
+    ctx.scale(s, s);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // 先畫柔和對比外框與微影,確保純向量圖示在淺色報表與深色截圖上都清楚銳利
+    ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+    ctx.shadowBlur = 2.6 * scale;
+    ctx.shadowOffsetY = 1 * scale;
+    if (def.fills) {
+      ctx.strokeStyle = halo;
+      ctx.lineWidth = 2.6;
+      for (const d of def.fills) ctx.stroke(getCachedPath(d));
+    }
+    if (def.strokes) {
+      ctx.strokeStyle = halo;
+      ctx.lineWidth = 4.4;
+      for (const d of def.strokes) ctx.stroke(getCachedPath(d));
+    }
+    if (def.dots) {
+      ctx.fillStyle = halo;
+      for (const [cx, cy, dr] of def.dots) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, dr + 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.shadowColor = "transparent";
+    if (def.fills) {
+      ctx.fillStyle = a.color;
+      for (const d of def.fills) ctx.fill(getCachedPath(d));
+    }
+    if (def.strokes) {
+      ctx.strokeStyle = a.color;
+      ctx.lineWidth = 2.4;
+      for (const d of def.strokes) ctx.stroke(getCachedPath(d));
+    }
+    if (def.dots) {
+      ctx.fillStyle = a.color;
+      for (const [cx, cy, dr] of def.dots) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -1074,6 +1243,8 @@ export function renderComposition(
       drawTextTag(wctx, a, layout.scale);
     } else if (a.kind === "step") {
       drawStepBadge(wctx, a, layout.scale);
+    } else if (a.kind === "stamp") {
+      drawStamp(wctx, a, layout.scale);
     }
   }
   wctx.restore();

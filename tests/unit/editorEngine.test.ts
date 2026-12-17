@@ -6,6 +6,7 @@ import {
   annotationHandles,
   computeFrameLayout,
   fitCropToRatio,
+  hasStampBadge,
   hasTextBg,
   hitTestAnnotation,
   hitTestCropCorner,
@@ -20,10 +21,18 @@ import {
   resizeCropBox,
   snapLinePoint,
   snapRectEnd,
+  stampSizePx,
   translateAnnotation,
   translateCropBox,
   type Annotation,
 } from "../../src/lib/editorEngine.ts";
+import {
+  QUICK_STAMP_IDS,
+  STAMP_CATEGORIES,
+  STAMP_ICONS,
+  getStampIcon,
+  isStampIconId,
+} from "../../src/lib/stampIcons.ts";
 
 test("簡報外框尺寸計算:原圖保持原尺寸,套用外框依圖片大小等比縮放留白與圓角", () => {
   const none = BEAUTIFY_PRESETS.find((p) => p.id === "none")!.config;
@@ -199,4 +208,61 @@ test("聚光燈標註:支援誤觸過濾、內層編號優先選取、邊框／�
   assert.deepEqual(resized, { kind: "spotlight", x: 80, y: 60, w: 280, h: 200 });
 });
 
+test("常用辦公圖示庫:共 32 種無重複純向量圖示、4 分類完整且皆具繪製路徑", () => {
+  assert.equal(STAMP_CATEGORIES.length, 4);
+  assert.equal(STAMP_ICONS.length, 32);
+  assert.equal(QUICK_STAMP_IDS.length, 8);
 
+  const ids = new Set<string>();
+  for (const icon of STAMP_ICONS) {
+    assert.ok(!ids.has(icon.id), `duplicate icon id: ${icon.id}`);
+    ids.add(icon.id);
+    assert.ok(icon.label.length > 0);
+    assert.equal(isStampIconId(icon.id), true);
+    assert.equal(getStampIcon(icon.id).id, icon.id);
+    const prims = (icon.strokes?.length ?? 0) + (icon.fills?.length ?? 0) + (icon.dots?.length ?? 0);
+    assert.ok(prims > 0, `icon ${icon.id} must have vector paths`);
+  }
+  for (const q of QUICK_STAMP_IDS) {
+    assert.equal(isStampIconId(q), true);
+  }
+  assert.equal(isStampIconId("not-exist"), false);
+});
+
+test("圖示標註:支援初始尺寸、四角等比縮放、優先命中與原圖邊界限制", () => {
+  const sSm = stampSizePx("sm", 1);
+  const sMd = stampSizePx("md", 1);
+  const sLg = stampSizePx("lg", 1);
+  assert.ok(sSm < sMd && sMd < sLg);
+
+  const stamp: Extract<Annotation, { kind: "stamp" }> = {
+    kind: "stamp",
+    icon: "check",
+    x: 150,
+    y: 120,
+    size: 40,
+    color: "#22C55E",
+  };
+  assert.equal(hasStampBadge(stamp), false);
+  assert.equal(hasStampBadge({ ...stamp, badge: true }), true);
+  assert.equal(isMeaningfulAnnotation(stamp, 1), true);
+  assert.deepEqual(annotationBounds(stamp, 1), { x: 130, y: 100, w: 40, h: 40 });
+  assert.equal(annotationHandles(stamp).length, 4);
+
+  // 即使在空心紅框內且排在紅框下面,仍優先命中圖示
+  const bigRect: Annotation = { kind: "rect", x: 50, y: 50, w: 250, h: 200, color: "#EF4444", size: "md" };
+  assert.equal(hitTestAnnotation([stamp, bigRect], 150, 120, 1), 0);
+
+  // 移動限制在原圖邊界內
+  const moved = translateAnnotation(stamp, 500, -500, 400, 300, 1);
+  assert.deepEqual(moved, { ...stamp, x: 380, y: 20 });
+
+  // 拖曳右下角等比放大(nw 錨點在 130,100;拉到 210,180 → 邊長 80,中心 170,140)
+  const grown = resizeAnnotation(stamp, "se", 210, 180, 400, 300, false);
+  assert.equal(grown.kind, "stamp");
+  if (grown.kind === "stamp") {
+    assert.equal(grown.size, 80);
+    assert.equal(grown.x, 170);
+    assert.equal(grown.y, 140);
+  }
+});
