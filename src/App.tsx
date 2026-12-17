@@ -232,6 +232,16 @@ export default function App() {
     invoke("pick_screen_ocr").catch((e) => { setToolBusy(false); showToast(String(e)); });
   }, [showToast]);
 
+  const launchScreenshot = useCallback(() => {
+    if (toolBusy) return;
+    setToolBusy(true);
+    setPreview(null);
+    cancelAutoHide();
+    invoke("launch_screenshot")
+      .catch((e) => showToast(String(e)))
+      .finally(() => setToolBusy(false));
+  }, [toolBusy, cancelAutoHide, showToast]);
+
   // 清除全部:按一次進入確認狀態,3 秒內再按一次才清除(不搶焦點的視窗無法使用系統確認對話框)
   const clearClips = () => {
     clearTimeout(clearTimer.current);
@@ -423,6 +433,22 @@ export default function App() {
         />
       </label>
         <span className="count">{countText}</span>
+        {tab === "shots" && (
+          <button
+            type="button"
+            className="theme-btn shot-cap-btn"
+            disabled={toolBusy}
+            onClick={launchScreenshot}
+            title="啟動 Windows 內建截圖工具 (Win+Shift+S)"
+            aria-label="啟動內建截圖"
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M2.5 5.5V3.5a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+            <span>截圖</span>
+          </button>
+        )}
         {((tab === "clips" && !!clips?.items.length) || (tab === "files" && !!files?.length)) && (
           <button
             className={`theme-btn ${confirmClear ? "danger" : ""}`}

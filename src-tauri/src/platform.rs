@@ -675,6 +675,45 @@ pub fn shell_open(path: &str) -> Result<(), String> {
     if r as isize > 32 { Ok(()) } else { Err("找不到可以開啟這個檔案的程式".into()) }
 }
 
+/// 啟動 Windows 內建截圖工具(等同 Win+Shift+S)。
+/// 優先呼叫 `ms-screenclip:`(Win10 1809+ / Win11 原生截圖覆蓋層);
+/// 若精簡版系統未註冊該協定,則退回經典 `SnippingTool.exe /clip`。
+/// 須於已初始化 STA COM 的主執行緒呼叫 `ShellExecuteW`,確保 UWP URI 正常啟動。
+#[cfg(windows)]
+pub fn launch_windows_screenshot() -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let open = wide("open");
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            open.as_ptr(),
+            wide("ms-screenclip:").as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if r as isize > 32 {
+        return Ok(());
+    }
+    let fallback = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            open.as_ptr(),
+            wide("SnippingTool.exe").as_ptr(),
+            wide("/clip").as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if fallback as isize > 32 {
+        Ok(())
+    } else {
+        Err("無法啟動 Windows 內建截圖工具，請確認系統已安裝「剪取工具」".into())
+    }
+}
+
 /// 移到資源回收筒(可復原),不顯示系統確認或進度視窗。
 #[cfg(windows)]
 pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
@@ -702,6 +741,8 @@ pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
 pub fn reveal_in_explorer(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
 #[cfg(not(windows))]
 pub fn shell_open(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
+#[cfg(not(windows))]
+pub fn launch_windows_screenshot() -> Result<(), String> { Err("目前平台不支援啟動 Windows 內建截圖".into()) }
 #[cfg(not(windows))]
 pub fn move_to_recycle_bin(_path: &str) -> Result<(), String> { Err("目前平台不支援".into()) }
 

@@ -159,3 +159,67 @@ pub fn trash_shot(lib: State<'_, SharedLibrary>, id: String) -> Result<(), Strin
     let path = lib.path_for(&id)?;
     crate::platform::move_to_recycle_bin(&path.to_string_lossy())
 }
+
+/// 隱藏彈出視窗後等多久才呼叫系統截圖(180ms 動畫 + 140ms DWM 緩衝),避免截到自己。
+const SCREENSHOT_HIDE_WAIT: Duration = Duration::from_millis(320);
+
+fn launch_on_main_thread(app: &AppHandle) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(crate::platform::launch_windows_screenshot());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// 啟動 Windows 內建截圖工具(等同 Win+Shift+S)。
+/// 先收起彈出視窗並等待隱藏動畫結束再啟動,避免把本程式視窗截進畫面。
+#[tauri::command]
+pub async fn launch_screenshot(
+    app: AppHandle,
+    popup: State<'_, SharedPopup>,
+    config: State<'_, crate::hot_corner::SharedConfig>,
+) -> Result<(), String> {
+    let was_visible = popup.is_visible();
+    if was_visible {
+        crate::popup::hide(&app, popup.inner());
+    }
+    let app2 = app.clone();
+    let popup2 = popup.inner().clone();
+    let config2 = config.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if was_visible {
+            thread::sleep(SCREENSHOT_HIDE_WAIT);
+        }
+        let res = launch_on_main_thread(&app2);
+        if let Err(ref e) = res {
+            crate::debuglog::log(&format!("launch_screenshot failed: {e}"));
+            if was_visible {
+                crate::popup::show_at_cursor(&app2, &popup2, &config2);
+            }
+        }
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 系統匣選單呼叫:若視窗開著先收起,再啟動 Windows 內建截圖。
+pub fn trigger_windows_screenshot(app: &AppHandle) {
+    use tauri::Manager;
+    let popup = app.state::<SharedPopup>().inner().clone();
+    let was_visible = popup.is_visible();
+    if was_visible {
+        crate::popup::hide(app, &popup);
+    }
+    let app2 = app.clone();
+    let _ = thread::Builder::new().name("launch-screenshot".into()).spawn(move || {
+        if was_visible {
+            thread::sleep(SCREENSHOT_HIDE_WAIT);
+        }
+        if let Err(e) = launch_on_main_thread(&app2) {
+            crate::debuglog::log(&format!("tray launch_screenshot failed: {e}"));
+        }
+    });
+}
+

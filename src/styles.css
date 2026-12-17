@@ -463,6 +463,10 @@ header .tabs button { flex: 1; }
 .search-row { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px 0; }
 .search-row .search { flex: 1; min-width: 0; margin: 0; }
 .search-row .count { flex: none; }
+.shot-cap-btn {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; height: 28px; padding: 0 8px;
+}
+.shot-cap-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* ---------- 便條 ---------- */
 .notes { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
