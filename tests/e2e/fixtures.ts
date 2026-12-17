@@ -166,6 +166,7 @@ function installMock(
           };
         }
         case "set_vibrancy": return true;
+        case "launch_screenshot": return;
         case "list_screenshots": return copy({ folder: "C:\\s", exists: true, items: st.shots });
         case "list_clipboard": return copy({ enabled: st.clipboardEnabled, pins: st.pins, items: st.clips, pinVars: st.pinVars });
         case "list_files": return copy(st.files);

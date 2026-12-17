@@ -89,6 +89,7 @@ pub fn run() {
             actions::reveal_shot,
             actions::open_shot,
             actions::trash_shot,
+            actions::launch_screenshot,
             settings::get_settings,
             settings::save_settings,
             settings::set_autostart,

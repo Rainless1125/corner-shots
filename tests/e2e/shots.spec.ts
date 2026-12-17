@@ -58,3 +58,34 @@ test("WebView 內建右鍵選單被關閉,搜尋框保留", async ({ app, page }
   });
   expect(prevented).toEqual({ header: true, search: false });
 });
+
+test("截圖分頁「立即截圖」按鈕:不溢出搜尋列,點擊呼叫系統內建截圖並處理失敗提示", async ({ app, page }) => {
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    id: `s${i}`, path: `C:\\s\\${i}.png`, name: `Screenshot ${i}.png`, modifiedMs: now() - i * 1000,
+  }));
+  await app.open({ tab: "shots", shots: many });
+  await app.show("button");
+
+  const btn = page.getByRole("button", { name: "啟動內建截圖" });
+  await expect(btn).toBeVisible();
+  await expect(page.locator(".count")).toHaveText("60 張");
+
+  // 驗證搜尋列含 60 張與截圖按鈕仍不溢出
+  const { scroll, client } = await page.locator(".search-row").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(scroll).toBeLessThanOrEqual(client);
+
+  await btn.click();
+  expect(await app.calls(/launch_screenshot/)).toEqual(["launch_screenshot"]);
+
+  // 切換到其他分頁後按鈕自動隱藏,不干擾剪貼／檔案的「清除」鈕
+  await page.getByRole("tab", { name: "剪貼" }).click();
+  await expect(btn).toHaveCount(0);
+});
+
+test("啟動內建截圖失敗時顯示錯誤提示", async ({ app, page }) => {
+  await app.open({ tab: "shots", shots, fail: { launch_screenshot: "無法啟動 Windows 內建截圖工具" } });
+  await app.show("button");
+  await page.getByRole("button", { name: "啟動內建截圖" }).click();
+  await expect(page.locator(".toast")).toHaveText("無法啟動 Windows 內建截圖工具");
+});
+
