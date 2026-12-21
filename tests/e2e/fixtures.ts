@@ -36,6 +36,8 @@ export interface MockData {
   };
   /** 模擬圖片標註視窗載入的原圖資訊 */
   editorImage?: { rev: number; name: string; width: number; height: number } | null;
+  /** 模擬螢幕釘選浮窗載入的圖片資訊 */
+  pinImage?: { id: number; name: string; width: number; height: number; baseWidth: number; baseHeight: number; initialZoom: number } | null;
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
@@ -61,12 +63,13 @@ const DEFAULT_SETTINGS = {
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
 function installMock(
-  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "editorImage" | "pinVars">> & {
+  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "editorImage" | "pinImage" | "pinVars">> & {
     tab: string;
     dialogResult: string | null;
     saveDialogResult: string | null;
     importResult: MockData["importResult"] | null;
     editorImage: MockData["editorImage"] | null;
+    pinImage: MockData["pinImage"] | null;
     fail: Record<string, string>;
     pinVars: typeof DEFAULT_PIN_VARS;
   },
@@ -101,8 +104,9 @@ function installMock(
     },
     convertFileSrc: (path: string, protocol: string) => {
       const isEd = path.startsWith("editor-");
-      const ew = isEd && st.editorImage ? st.editorImage.width : 300;
-      const eh = isEd && st.editorImage ? st.editorImage.height : 190;
+      const isPin = path.startsWith("pin-");
+      const ew = isEd && st.editorImage ? st.editorImage.width : isPin && st.pinImage ? st.pinImage.width : 300;
+      const eh = isEd && st.editorImage ? st.editorImage.height : isPin && st.pinImage ? st.pinImage.height : 190;
       return `data:image/svg+xml,${encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" width="${ew}" height="${eh}"><rect width="${ew}" height="${eh}" fill="#3b82f6"/><text x="10" y="30">${protocol}:${path}</text></svg>`,
       )}`;
@@ -141,6 +145,22 @@ function installMock(
           const p = String(args.path ?? "");
           return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
         }
+        case "pin_image": return nextId++;
+        case "pin_edited_image": return nextId++;
+        case "get_pin_image":
+          return st.pinImage && st.pinImage.id === args.id ? copy(st.pinImage) : null;
+        case "resize_pin_window": {
+          const z = Math.max(0.25, Math.min(4, Number(args.zoom ?? 1)));
+          const bw = st.pinImage?.baseWidth ?? 480;
+          const bh = st.pinImage?.baseHeight ?? 320;
+          return { width: Math.round(bw * z), height: Math.round(bh * z), zoom: z };
+        }
+        case "pin_start_drag":
+        case "copy_pin_image":
+        case "open_pin_in_editor":
+        case "close_pin_window":
+        case "close_all_pin_windows":
+          return;
         case "save_clip_image_to_screenshots": return "clip_20261213_120000.png";
         case "save_clip_image_as": {
           const p = String(args.path ?? "");
@@ -335,6 +355,7 @@ export class App {
       saveDialogResult: data.saveDialogResult ?? null,
       importResult: data.importResult ?? null,
       editorImage: data.editorImage ?? null,
+      pinImage: data.pinImage ?? null,
       fail: data.fail ?? {},
     };
     await this.page.addInitScript(installMock, full);

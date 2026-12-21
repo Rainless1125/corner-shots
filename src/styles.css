@@ -246,7 +246,7 @@ input[type="checkbox"][role="switch"]:disabled { opacity: 0.4; cursor: default; 
 /* 已釘選:星號一直顯示並用主題色 */
 .clip-btn.pin.on { opacity: 1; color: var(--accent); }
 .clip { padding-right: 60px; }
-.clip.is-image { padding-right: 112px; }
+.clip.is-image { padding-right: 136px; }
 .clip.is-pinned { padding-right: 86px; box-shadow: inset 2px 0 0 var(--accent); }
 .clip-img-wrap {
   display: flex; align-items: center; justify-content: center;
@@ -973,4 +973,94 @@ header .tabs button { flex: 1; }
   border: 1px solid var(--border); color: var(--accent); font-weight: 600;
 }
 .ed-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+
+/* ---------- 螢幕釘選浮窗 (?view=pin&id=<id>) ---------- */
+.pin-win {
+  position: relative; width: 100%; height: 100%; overflow: hidden;
+  user-select: none; cursor: grab; background: transparent;
+}
+.pin-win:active { cursor: grabbing; }
+.pin-win.has-menu { cursor: default; }
+
+.pin-frame {
+  position: relative; width: 100%; height: 100%;
+  border-radius: 6px; overflow: hidden;
+  transition: opacity 80ms linear;
+}
+.pin-frame::after {
+  content: ""; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24), inset 0 0 0 2px rgba(0, 0, 0, 0.22);
+  transition: box-shadow 140ms ease;
+}
+.pin-win:hover .pin-frame::after {
+  box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 0 2.5px rgba(0, 0, 0, 0.25);
+}
+
+.pin-img {
+  display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+}
+.pin-error {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  padding: 12px; text-align: center; font-size: 13px; color: var(--text);
+  background: var(--fallback-bg); border-radius: 6px;
+}
+
+.pin-bar {
+  position: absolute; top: 8px; right: 8px; z-index: 6;
+  display: flex; align-items: center; gap: 2px; padding: 3px 4px;
+  border-radius: 999px;
+  background: rgba(20, 22, 28, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(8px);
+  opacity: 0; transform: translateY(-3px); pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.pin-win:hover .pin-bar,
+.pin-win:focus-within .pin-bar {
+  opacity: 1; transform: none; pointer-events: auto;
+}
+.pin-win.has-menu .pin-bar { opacity: 0; pointer-events: none; }
+
+.pin-bar-zoom {
+  font: 600 11px/1 "Cascadia Mono", Consolas, monospace;
+  color: #f4f4f6; background: transparent; border: 0; border-radius: 999px;
+  padding: 4px 7px; cursor: pointer; white-space: nowrap;
+  transition: background 120ms, color 120ms;
+}
+.pin-bar-zoom:hover { background: rgba(255, 255, 255, 0.14); color: #4cc2ff; }
+
+.pin-bar-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: rgba(244, 244, 246, 0.88);
+  font-size: 15px; line-height: 1; cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+.pin-bar-btn:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.pin-bar-btn.close:hover { background: rgba(239, 68, 68, 0.85); color: #fff; }
+
+.pin-hud {
+  position: absolute; left: 50%; top: 50%; z-index: 8;
+  transform: translate(-50%, -50%) scale(0.95);
+  padding: 6px 13px; border-radius: 999px;
+  background: rgba(18, 20, 26, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+  pointer-events: none; opacity: 0;
+  transition: opacity 130ms ease, transform 130ms ease;
+}
+.pin-hud.is-open { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+.pin-win .ctx-menu {
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  background: rgba(24, 26, 32, 0.93);
+  backdrop-filter: blur(14px);
+}
+:root[data-theme="light"] .pin-win .ctx-menu {
+  background: rgba(250, 250, 253, 0.96);
+}
+
 

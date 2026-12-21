@@ -57,6 +57,7 @@ interface ItemProps {
   onHover: (e: ClipEntry | null) => void;
   onToast: (msg: string, kind?: "info" | "error") => void;
   onEdit?: (e: ClipEntry) => void;
+  onPinScreen?: (e: ClipEntry) => void;
   onAnnotate?: (e: ClipEntry) => void;
   onSaveToShots?: (e: ClipEntry) => void;
   onSaveAs?: (e: ClipEntry) => void;
@@ -76,6 +77,18 @@ function Star({ filled }: { filled: boolean }) {
       <path
         d="M8 1.6l1.95 3.95 4.36.63-3.16 3.08.75 4.34L8 11.55l-3.9 2.05.75-4.34L1.69 6.18l4.36-.63z"
         fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** 圖釘圖示:將圖片釘選到螢幕最上層 */
+function PinScreenIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
+        d="M9.8 2.2l4 4-1.2 1.2-.9-.3-2.5 2.5.4 1.8-1.1 1.1-2.5-2.5-3.2 3.2-.7-.7 3.2-3.2-2.5-2.5 1.1-1.1 1.8.4 2.5-2.5-.3-.9z"
+        fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round"
       />
     </svg>
   );
@@ -119,7 +132,7 @@ function SaveAsIcon() {
 type Feedback = "idle" | "copied" | "error";
 
 function ClipItem({
-  entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, onAnnotate, onSaveToShots, onSaveAs, onMenu, sort,
+  entry, index, pinned, autoClose, onAutoHide, onHover, onToast, onEdit, onPinScreen, onAnnotate, onSaveToShots, onSaveAs, onMenu, sort,
 }: ItemProps) {
   const [feedback, setFeedback] = useState<Feedback>("idle");
   const timer = useRef<number>();
@@ -171,6 +184,12 @@ function ClipItem({
     onEdit?.(entry);
   };
 
+  const pinScreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHover();
+    onPinScreen?.(entry);
+  };
+
   const annotate = (e: React.MouseEvent) => {
     e.stopPropagation();
     cancelHover();
@@ -195,7 +214,7 @@ function ClipItem({
       className={`clip ${pinned ? "is-pinned" : ""} ${image ? "is-image" : ""} ${sort?.dragging ? "is-dragging" : ""} ${feedback !== "idle" ? "has-feedback" : ""} ${feedback === "error" ? "is-error" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 18}ms`, ...sort?.props.style }}
       onMouseDown={(e) => { if (sort) { cancelHover(); sort.props.onMouseDown(e); } }}
-      title={image ? "點擊複製圖片 · 右鍵可標註美化或另存" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
+      title={image ? "點擊複製圖片 · 右鍵可釘選螢幕、標註美化或另存" : dynamic ? "點擊複製(自動替換動態／自訂變數)" : "點擊複製"}
       onClick={copy}
       onContextMenu={(e) => {
         if (image && onMenu) {
@@ -228,6 +247,11 @@ function ClipItem({
       </div>
       <div className="feedback">{feedback === "copied" ? (image ? "已複製圖片" : "已複製") : feedback === "error" ? "複製失敗" : ""}</div>
       <div className="clip-actions">
+        {image && onPinScreen && (
+          <button className="clip-btn pin-screen" title="釘選到螢幕最上層" aria-label="釘選到螢幕最上層" onClick={pinScreen}>
+            <PinScreenIcon />
+          </button>
+        )}
         {image && onAnnotate && (
           <button className="clip-btn annotate" title="標註與美化…" aria-label="標註與美化" onClick={annotate}>
             <Pencil />
@@ -413,6 +437,10 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     invoke("open_image_editor", { source: "clip", id: String(entry.id) }).catch((e) => onToast(String(e)));
   };
 
+  const pinScreen = (entry: ClipEntry) => {
+    invoke("pin_image", { source: "clip", id: String(entry.id) }).catch((e) => onToast(String(e)));
+  };
+
   const imageMenuItems = (entry: ClipEntry): MenuItem[] => [
     {
       label: "複製圖片",
@@ -426,6 +454,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
       },
     },
     { label: "標註與美化…", separatorBefore: true, onSelect: () => openEditor(entry) },
+    { label: "釘選到螢幕最上層", onSelect: () => pinScreen(entry) },
     { label: "快速存到截圖資料夾", separatorBefore: true, onSelect: () => { void saveToShots(entry); } },
     { label: "另存圖片…", onSelect: () => { void saveAs(entry); } },
     {
@@ -439,6 +468,7 @@ export function ClipsView({ mode, data, query, autoClose, onAutoHide, onHover, o
     <ClipItem
       key={c.id} entry={c} index={i} pinned={mode === "pins"} autoClose={autoClose} onAutoHide={onAutoHide} onHover={onHover} onToast={onToast}
       onEdit={mode === "pins" ? (e) => openForm({ mode: "edit", id: e.id }, e.text) : undefined}
+      onPinScreen={mode === "history" ? pinScreen : undefined}
       onAnnotate={mode === "history" ? openEditor : undefined}
       onSaveToShots={mode === "history" ? saveToShots : undefined}
       onSaveAs={mode === "history" ? saveAs : undefined}

@@ -532,6 +532,12 @@ export default function App() {
                 invoke("open_image_editor", { source: "shot", id: shotMenu.item.id }).catch((e) => showToast(String(e)));
               },
             },
+            {
+              label: "釘選到螢幕最上層",
+              onSelect: () => {
+                invoke("pin_image", { source: "shot", id: shotMenu.item.id }).catch((e) => showToast(String(e)));
+              },
+            },
             { label: "開啟檔案位置", separatorBefore: true, onSelect: () => shotAction("reveal_shot", shotMenu.item.id) },
             { label: "用預設程式開啟", onSelect: () => shotAction("open_shot", shotMenu.item.id) },
             {
