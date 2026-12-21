@@ -134,8 +134,11 @@ fn sanitize_tab(tab: Option<&str>) -> Option<&'static str> {
 }
 
 #[tauri::command]
-pub fn open_settings(app: AppHandle, tab: Option<String>) -> Result<(), String> {
-    open_settings_window_at(&app, sanitize_tab(tab.as_deref()))
+pub async fn open_settings(app: AppHandle, tab: Option<String>) -> Result<(), String> {
+    let tab = sanitize_tab(tab.as_deref());
+    tauri::async_runtime::spawn_blocking(move || open_settings_window_at(&app, tab))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 設定視窗是一般視窗(可取得焦點、可輸入),與不搶焦點的彈出視窗分開。

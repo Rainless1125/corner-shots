@@ -237,7 +237,12 @@ pub async fn open_image_editor(
     };
 
     popup::hide(&app, popup.inner());
-    open_editor_with_png(&app, editor.inner(), name, width, height, png)
+    let editor_arc = editor.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        open_editor_with_png(&app, &editor_arc, name, width, height, png)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

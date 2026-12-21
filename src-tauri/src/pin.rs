@@ -260,7 +260,10 @@ pub async fn pin_image(
     };
 
     popup::hide(&app, popup.inner());
-    spawn_pin_window(&app, pins.inner(), name, width, height, png)
+    let pins_arc = pins.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || spawn_pin_window(&app, &pins_arc, name, width, height, png))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 從「圖片標註與簡報美化」視窗直接將目前成品釘選到螢幕最上層。
@@ -284,7 +287,12 @@ pub async fn pin_edited_image(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("標註圖片 ({width}×{height})"));
 
-    spawn_pin_window(&app, pins.inner(), label_name, width, height, Arc::new(png))
+    let pins_arc = pins.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        spawn_pin_window(&app, &pins_arc, label_name, width, height, Arc::new(png))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -292,15 +300,15 @@ pub fn get_pin_image(pins: State<'_, SharedPins>, id: u64) -> Option<PinImageInf
     pins.get_info(id)
 }
 
-/// 開始以原生方式拖曳釘選浮窗。
+/// 開始以原生方式拖曳釘選浮窗（async 避免在 WebView2 同步回呼內進入系統拖曳迴圈）。
 #[tauri::command]
-pub fn pin_start_drag(window: WebviewWindow) -> Result<(), String> {
+pub async fn pin_start_drag(window: WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|e| e.to_string())
 }
 
 /// 等比縮放釘選浮窗並維持原本中心位置不跑出螢幕工作區。
 #[tauri::command]
-pub fn resize_pin_window(
+pub async fn resize_pin_window(
     window: WebviewWindow,
     pins: State<'_, SharedPins>,
     id: u64,
@@ -346,23 +354,53 @@ pub async fn copy_pin_image(pins: State<'_, SharedPins>, id: u64) -> Result<(), 
 }
 
 /// 直接把釘選中的圖片送進「圖片標註與簡報美化」視窗編輯。
+///
+/// 重要：Windows 上 `WebviewWindowBuilder::build()` 絕不能在同步 `#[tauri::command]`
+/// （WebView2 的 `WebMessageReceived` 主執行緒回呼）中呼叫，否則會導致整個程式 UI 死鎖白畫面。
+/// 因此此指令必須為 `async`，並將建窗交給背景執行緒執行；開啟成功後自動關閉原本這張置頂浮窗，
+/// 避免浮窗繼續擋在標註畫布正上方（編輯完可再於底列按「釘選到螢幕」釘回）。
 #[tauri::command]
-pub fn open_pin_in_editor(
+pub async fn open_pin_in_editor(
     app: AppHandle,
     pins: State<'_, SharedPins>,
     editor: State<'_, SharedEditor>,
     id: u64,
 ) -> Result<(), String> {
     let (name, width, height, png) = pins.entry_for_editor(id).ok_or("找不到釘選圖片")?;
-    editor::open_editor_with_png(&app, editor.inner(), name, width, height, png)
+    let pin_win = app.get_webview_window(&pin_label(id));
+    if let Some(w) = &pin_win {
+        let _ = w.hide();
+    }
+
+    let app_open = app.clone();
+    let editor_arc = editor.inner().clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        editor::open_editor_with_png(&app_open, &editor_arc, name, width, height, png)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Err(err) = res {
+        if let Some(w) = &pin_win {
+            let _ = w.show();
+        }
+        return Err(err);
+    }
+
+    pins.remove(id);
+    if let Some(w) = pin_win {
+        let _ = w.close();
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn close_pin_window(app: AppHandle, pins: State<'_, SharedPins>, id: u64) {
+pub async fn close_pin_window(app: AppHandle, pins: State<'_, SharedPins>, id: u64) -> Result<(), String> {
     pins.remove(id);
     if let Some(w) = app.get_webview_window(&pin_label(id)) {
         let _ = w.close();
     }
+    Ok(())
 }
 
 /// 關閉目前全部的螢幕釘選浮窗（可從浮窗右鍵或系統匣呼叫）。
@@ -378,6 +416,6 @@ pub fn close_all(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn close_all_pin_windows(app: AppHandle) {
+pub async fn close_all_pin_windows(app: AppHandle) {
     close_all(&app);
 }
