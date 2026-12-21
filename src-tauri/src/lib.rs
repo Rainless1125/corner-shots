@@ -19,6 +19,8 @@ mod hot_corner;
 mod hotkey;
 mod library;
 mod paths;
+mod pin;
+mod pinlogic;
 mod platform;
 mod popup;
 mod rules;
@@ -55,6 +57,7 @@ pub fn run() {
     let note_store = notes::NoteStore::load();
     let palette_store = palettes::PaletteStore::load();
     let editor_state = editor::EditorState::new();
+    let pin_store = pin::PinStore::new();
 
     tauri::Builder::default()
         // 免安裝程式重複執行時,只把已在執行的那一份叫出來
@@ -73,6 +76,7 @@ pub fn run() {
         .manage(note_store)
         .manage(palette_store)
         .manage(editor_state)
+        .manage(pin_store)
         .invoke_handler(tauri::generate_handler![
             popup::set_popup_hold,
             popup::hide_popup,
@@ -102,6 +106,15 @@ pub fn run() {
             editor::copy_edited_image,
             editor::save_edited_image_to_screenshots,
             editor::save_edited_image_as,
+            pin::pin_image,
+            pin::pin_edited_image,
+            pin::get_pin_image,
+            pin::pin_start_drag,
+            pin::resize_pin_window,
+            pin::copy_pin_image,
+            pin::open_pin_in_editor,
+            pin::close_pin_window,
+            pin::close_all_pin_windows,
             palettes::list_palettes,
             palettes::create_palette,
             palettes::rename_palette,

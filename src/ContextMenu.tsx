@@ -38,7 +38,13 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   // 點選單外面、捲動、視窗失焦或按 Esc 都關閉
   useEffect(() => {
     const outside = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
     document.addEventListener("mousedown", outside, true);
     document.addEventListener("scroll", onClose, true);
     document.addEventListener("keydown", key);

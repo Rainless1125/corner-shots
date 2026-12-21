@@ -1118,6 +1118,21 @@ export default function Editor() {
     }
   }, [busy, exportPngBase64, flashStatus]);
 
+  const pinToScreen = useCallback(async () => {
+    if (busy) return;
+    const pngBase64 = exportPngBase64();
+    if (!pngBase64) return;
+    setBusy(true);
+    try {
+      await invoke<number>("pin_edited_image", { pngBase64, name: info?.name });
+      flashStatus("ok", "已釘選到螢幕最上層（滾輪縮放 · Ctrl+滾輪調透明度 · 雙擊關閉）");
+    } catch (e) {
+      flashStatus("error", String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, exportPngBase64, info?.name, flashStatus]);
+
   // 快捷鍵:V/1~8/C 切工具、Esc 分層退回選取、Ctrl+Z/Y 復原重做、Ctrl+C 複製、Ctrl+S 另存、Delete 刪選取、方向鍵微調、裁切 Enter/Esc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1587,6 +1602,15 @@ export default function Editor() {
           {status && <span className={`msg ${status.kind}`}>{status.text}</span>}
         </div>
         <div className="ed-actions">
+          <button
+            type="button"
+            className="ed-btn"
+            onClick={pinToScreen}
+            disabled={!loadedImg || busy}
+            title="將目前成品釘選到螢幕最上層（滾輪縮放 · Ctrl+滾輪調透明度 · 雙擊關閉）"
+          >
+            釘選到螢幕
+          </button>
           <button type="button" className="ed-btn" onClick={saveAs} disabled={!loadedImg || busy} title="另存圖片 (Ctrl+S)">另存圖片…</button>
           <button type="button" className="ed-btn" onClick={saveToShots} disabled={!loadedImg || busy}>存到截圖資料夾</button>
           <button type="button" className="ed-btn primary" onClick={copyImage} disabled={!loadedImg || busy} title="複製圖片 (Ctrl+C)">複製圖片</button>

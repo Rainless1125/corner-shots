@@ -143,7 +143,7 @@ pub fn decode_png_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn png_dimensions(png: &[u8]) -> Result<(u32, u32), String> {
+pub(crate) fn png_dimensions(png: &[u8]) -> Result<(u32, u32), String> {
     let decoder = PngDecoder::new(Cursor::new(png)).map_err(|e| format!("無法讀取 PNG 圖片:{e}"))?;
     let (w, h) = decoder.dimensions();
     if !cliplogic::valid_image_dims(w, h) {
@@ -152,7 +152,7 @@ fn png_dimensions(png: &[u8]) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
-fn load_shot_as_png(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
+pub(crate) fn load_shot_as_png(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
     // 若原檔已是合法且大小合理的 PNG,直接沿用原始位元組免重編
     if let Ok(raw) = fs::read(path) {
         if raw.len() <= MAX_EDITED_PNG_BYTES && raw.starts_with(PNG_MAGIC) {
@@ -172,6 +172,36 @@ fn load_shot_as_png(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), Strin
         .write_image(rgba.as_raw(), w, h, ExtendedColorType::Rgba8)
         .map_err(|e| format!("無法編碼圖片:{e}"))?;
     Ok((w, h, out))
+}
+
+/// 載入指定 PNG 至「圖片標註與簡報美化」視窗並顯示（供截圖、剪貼簿圖片與螢幕釘選浮窗共用）。
+pub(crate) fn open_editor_with_png(
+    app: &AppHandle,
+    editor: &SharedEditor,
+    name: String,
+    width: u32,
+    height: u32,
+    png: Arc<Vec<u8>>,
+) -> Result<(), String> {
+    let info = editor.set_image(name, width, height, png);
+
+    if let Some(w) = app.get_webview_window("editor") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = app.emit_to("editor", EVENT_IMAGE_CHANGED, info);
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "editor", WebviewUrl::App("index.html?view=editor".into()))
+        .title("圖片標註與簡報美化 — corner-shots")
+        .inner_size(1040.0, 700.0)
+        .min_inner_size(780.0, 520.0)
+        .resizable(true)
+        .maximizable(true)
+        .center()
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// 從「截圖」或「剪貼簿圖片」開啟圖片標註與簡報美化視窗。
@@ -206,26 +236,13 @@ pub async fn open_image_editor(
         _ => return Err("不支援的圖片來源".into()),
     };
 
-    let info = editor.set_image(name, width, height, png);
     popup::hide(&app, popup.inner());
-
-    if let Some(w) = app.get_webview_window("editor") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-        let _ = app.emit_to("editor", EVENT_IMAGE_CHANGED, info);
-        return Ok(());
-    }
-    WebviewWindowBuilder::new(&app, "editor", WebviewUrl::App("index.html?view=editor".into()))
-        .title("圖片標註與簡報美化 — corner-shots")
-        .inner_size(1040.0, 700.0)
-        .min_inner_size(780.0, 520.0)
-        .resizable(true)
-        .maximizable(true)
-        .center()
-        .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let editor_arc = editor.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        open_editor_with_png(&app, &editor_arc, name, width, height, png)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

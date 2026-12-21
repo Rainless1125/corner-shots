@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "settings",
-    "editor"
+    "editor",
+    "pin-*"
   ],
   "permissions": [
     "core:default",
