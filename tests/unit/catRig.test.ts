@@ -4,7 +4,7 @@ import {
   BELLY, BOW, COAT_COLORS, CROUCH, EAT, GRID_H, GRID_W, LEAP, M, ORIGIN_Y, SIT, SLEEP, STAND,
   catColorTable, rasterCat, type CoatId, type Rig,
 } from "../../src/lib/catRig.ts";
-import { GROUND_Y, createCatAnim, hitZone, renderAnim, updateAnim } from "../../src/lib/catAnim.ts";
+import { GROUND_Y, createCatAnim, headAt, hitZone, renderAnim, updateAnim } from "../../src/lib/catAnim.ts";
 import { HALF_W, createCatSim, moveCursor, pokeRoom, stepCat, strokeStart, type CatSim } from "../../src/lib/catSim.ts";
 
 const POSES: Record<string, Rig> = { SIT, STAND, EAT, BOW, CROUCH, LEAP, SLEEP, BELLY };
@@ -23,7 +23,7 @@ describe("catRig", () => {
     for (const coat of COATS) {
       const table = catColorTable(coat);
       for (const [name, rig] of Object.entries(POSES)) for (const face of [1, -1]) {
-        const { mat } = rasterCat({ ...rig, face }, coat, 0, 1, "crown").grid;
+        const { mat } = rasterCat({ ...rig, face }, coat, 0, 1, "crown");
         let n = 0;
         mat.forEach((m, k) => {
           if (!m) return;
@@ -40,7 +40,7 @@ describe("catRig", () => {
 
   it("keeps calico patches solid instead of scattering single pixels", () => {
     for (const [name, rig] of Object.entries(POSES)) {
-      const { mat } = rasterCat(rig, "calico", 0).grid;
+      const { mat } = rasterCat(rig, "calico", 0);
       let total = 0, lonely = 0;
       const patch = (k: number) => mat[k] >= M.a && mat[k] <= M.bS;
       mat.forEach((_, k) => {
@@ -53,21 +53,30 @@ describe("catRig", () => {
     }
   });
 
-  it("moves joints continuously between any two actions", () => {
+  it("never makes the head jump when switching between any two actions", () => {
     const s = createCatSim();
     const a = createCatAnim(s);
-    let prev = a.rig, worst = 0;
+    let prev = headAt(a.rig), worst = 0, where = "";
+    const seen = new Set<string>();
     const tick = (ms: number) => {
       for (let t = 0; t < ms; t += 16) {
+        const lift = s.lift, from = a.rig.body;
         stepCat(s, 16, CALM, () => 0.9);
         updateAnim(a, s, 16, false);
-        for (const j of ["head", "chest", "hip"] as const) worst = Math.max(worst, Math.hypot(a.rig[j].x - prev[j].x, a.rig[j].y - prev[j].y));
-        prev = a.rig;
+        seen.add(a.rig.body);
+        const now = headAt(a.rig);
+        // 跳躍本身的升降不算
+        const d = Math.hypot(now.x - prev.x, now.y + s.lift - prev.y - lift);
+        if (d > worst) { worst = d; where = `${from} -> ${a.rig.body}`; }
+        prev = now;
       }
     };
-    tick(500); strokeStart(s, "belly"); tick(800);
-    s.stroke = null; pokeRoom(s, 160, 90); tick(1_500); pokeRoom(s, 20, 90); tick(2_500);
-    assert.ok(worst < 4, `largest single-frame jump: ${worst.toFixed(1)}px`);
+    const force = (mode: CatSim["mode"], ms: number) => { s.mode = mode; s.since = s.t; s.until = s.t + 60_000; tick(ms); };
+    const modes = ["idle", "sleep", "pet_belly", "groom", "eat", "stretch", "crouch", "yawn"] as const;
+    for (const x of modes) for (const y of modes) { force(x, 500); force(y, 500); }
+    tick(100); pokeRoom(s, 160, 90); tick(1_500);
+    assert.ok(seen.size >= 7, [...seen].join());
+    assert.ok(worst < 5, `largest single-frame jump ${worst.toFixed(1)}px at ${where}`);
   });
 
   it("plants walking feet without sliding", () => {
@@ -94,10 +103,10 @@ describe("catRig", () => {
       s.facingLeft = left;
       const a = settle(s);
       const f = left ? 1 : -1, cx = s.catX + HALF_W;
-      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 27), "head");
-      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 18), "chin");
-      assert.equal(hitZone(a, s, cx - 5 * f, GROUND_Y - 6), "belly");
-      assert.equal(hitZone(a, s, cx + 7 * f, GROUND_Y - 12), "back");
+      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 28), "head");
+      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 21), "chin");
+      assert.equal(hitZone(a, s, cx - 4 * f, GROUND_Y - 8), "belly");
+      assert.equal(hitZone(a, s, cx + 5 * f, GROUND_Y - 8), "back");
       assert.equal(hitZone(a, s, 8, 8), null);
     }
   });

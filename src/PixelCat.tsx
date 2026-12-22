@@ -347,14 +347,14 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
           const anim = animRef.current;
           updateAnim(anim, s, dt, isTease);
           const coat = cur?.coat ?? "orange";
-          const { grid, rig } = renderAnim(anim, s, coat, cur?.accessory ?? "none");
+          const grid = renderAnim(anim, s, coat, cur?.accessory ?? "none");
           renderCatRoom(ctx, {
             coat,
             grid,
             catX: s.catX + HALF_W,
             groundY: GROUND_Y,
-            shadowW: Math.abs(rig.hip.x - rig.chest.x) + rig.hipR + rig.chestR + 6,
-            shadowDx: (rig.hip.x + rig.chest.x) / 2,
+            shadowW: anim.shadow.w,
+            shadowDx: anim.shadow.dx,
             lift: s.lift,
             teasing: isTease,
             wandX: s.wandX,
