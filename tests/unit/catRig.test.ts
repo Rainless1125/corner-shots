@@ -38,6 +38,31 @@ describe("catRig", () => {
     }
   });
 
+  it("keeps the same chubby build in every side pose", () => {
+    // 臀部前方一欄的身體厚度（不含腿與尾巴的影響）
+    const thickness = (rig: Rig) => {
+      const { mat, part } = rasterCat(rig, "white", 0);
+      let best = 0;
+      for (let x = 44; x <= 48; x++) {
+        let n = 0;
+        for (let y = 0; y < GRID_H; y++) if (mat[y * GRID_W + x] && part[y * GRID_W + x]) n++;
+        best = Math.max(best, n);
+      }
+      return best;
+    };
+    const sizes = [STAND, EAT, LEAP, CROUCH].map(thickness);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 5, sizes.join());
+  });
+
+  it("does not smear the sleeping face while breathing", () => {
+    const eyes = (stretch: number) => {
+      const { mat } = rasterCat({ ...SLEEP, stretch }, "white", 0);
+      return [...mat.slice((ORIGIN_Y - 13) * GRID_W)].join();
+    };
+    assert.equal(eyes(1.035), eyes(1));
+    assert.equal(eyes(0.965), eyes(1));
+  });
+
   it("keeps calico patches solid instead of scattering single pixels", () => {
     for (const [name, rig] of Object.entries(POSES)) {
       const { mat } = rasterCat(rig, "calico", 0);

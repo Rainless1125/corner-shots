@@ -104,7 +104,7 @@ function sitCoat(c: CoatId, x: number, y: number): number {
 /** 側面軀幹：u 由胸口 0 到屁股 1，v 由背 -1 到肚子 1 */
 function bodyCoat(c: CoatId, u: number, v: number): number {
   if (c === "calico") {
-    if ((u - 0.95) ** 2 / 0.13 + (v + 0.3) ** 2 / 0.75 < 1) return M.a;
+    if ((u - 1.2) ** 2 / 0.3 + (v + 0.35) ** 2 / 1.1 < 1) return M.a; // 圓心在屁股外側，色塊會一路延伸到邊緣
     if ((u - 0.3) ** 2 / 0.05 + (v + 0.8) ** 2 / 0.6 < 1) return M.b;
   }
   return M.base;
@@ -204,6 +204,8 @@ interface CelInfo {
   /** 脊椎（胸口 → 屁股）與半徑；坐姿正面不用 */
   spine?: [number, number, number, number, number];
   bellyUp?: boolean;
+  /** 底圖裡已畫好的尾巴範圍：左上角與尾尖起點 */
+  drawnTail?: { x: number; y: number; tip: number };
   tail?: Pt;
   /** 配件錨點：中心、皇冠頂、眼睛、脖子 */
   acc?: { cx: number; crown: number; eye: number; neck: number; side?: boolean; lying?: boolean };
@@ -223,12 +225,12 @@ export const CEL_INFO: Record<CelId, CelInfo> = {
   bow: { head: { x: 20, y: 22 }, spine: [25, 27, 41, 19, 8], tail: { x: 43, y: 14 }, acc: { cx: 19, crown: 13, eye: 21, neck: 28 } },
   crouch: { head: { x: 20, y: 22 }, spine: [25, 28, 41, 25, 8], tail: { x: 43, y: 19 }, acc: { cx: 19, crown: 13, eye: 20, neck: 28 } },
   leap: { head: { x: 14, y: 12 }, spine: [21, 22, 38, 25, 7.5], tail: { x: 41, y: 18.5 }, acc: { cx: 13, crown: 4, eye: 13, neck: 20 } },
-  sleep: { head: { x: 17, y: 27 }, spine: [27, 25, 40, 27, 10], acc: { cx: 17, crown: 17, eye: 28, neck: 99 } },
-  peek: { head: { x: 17, y: 27 }, spine: [27, 25, 40, 27, 10], acc: { cx: 17, crown: 17, eye: 28, neck: 99 } },
-  groom1: { head: { x: 19, y: 12 }, spine: [22, 23, 33, 29, 9], acc: { cx: 19, crown: 4, eye: 13, neck: 99 } },
-  groom2: { head: { x: 18, y: 12 }, spine: [22, 23, 33, 29, 9], acc: { cx: 17, crown: 5, eye: 13, neck: 99 } },
-  belly1: { head: { x: 11, y: 27, angle: -1.2 }, spine: [22, 27, 40, 27, 8.5], bellyUp: true, acc: { cx: 22, crown: 1, eye: 11, neck: 19, lying: true } },
-  belly2: { head: { x: 11, y: 27, angle: -1.2 }, spine: [22, 27, 40, 27, 8.5], bellyUp: true, acc: { cx: 22, crown: 1, eye: 11, neck: 19, lying: true } },
+  sleep: { head: { x: 17, y: 27 }, spine: [27, 25, 40, 27, 10], drawnTail: { x: 27, y: 31, tip: 34 }, acc: { cx: 17, crown: 17, eye: 28, neck: 99 } },
+  peek: { head: { x: 17, y: 27 }, spine: [27, 25, 40, 27, 10], drawnTail: { x: 27, y: 31, tip: 34 }, acc: { cx: 17, crown: 17, eye: 28, neck: 99 } },
+  groom1: { head: { x: 19, y: 12 }, spine: [22, 23, 33, 29, 9], drawnTail: { x: 39, y: 29, tip: 0 }, acc: { cx: 19, crown: 4, eye: 13, neck: 99 } },
+  groom2: { head: { x: 18, y: 12 }, spine: [22, 23, 33, 29, 9], drawnTail: { x: 39, y: 29, tip: 0 }, acc: { cx: 17, crown: 5, eye: 13, neck: 99 } },
+  belly1: { head: { x: 11, y: 27, angle: -1.2 }, spine: [22, 27, 40, 27, 8.5], drawnTail: { x: 43, y: 31, tip: 0 }, bellyUp: true, acc: { cx: 22, crown: 1, eye: 11, neck: 19, lying: true } },
+  belly2: { head: { x: 11, y: 27, angle: -1.2 }, spine: [22, 27, 40, 27, 8.5], drawnTail: { x: 43, y: 31, tip: 0 }, bellyUp: true, acc: { cx: 22, crown: 1, eye: 11, neck: 19, lying: true } },
 };
 
 // ── 配件 ─────────────────────────────────────────────────
@@ -279,6 +281,8 @@ function region(cel: CelId, col: number, row: number, c: CoatId): { part: PartId
     const x = col - 22;
     return { part: Math.abs(x) <= 6 ? 4 : 3, fur: sitCoat(c, x, row) };
   }
+  const tail = info.drawnTail;
+  if (tail && row >= tail.y && (col >= tail.x || (row >= tail.y + 4 && col >= tail.x - 5))) return { part: 3, fur: c === "calico" ? (tail.tip && col > tail.tip ? M.a : M.b) : M.base };
   if (info.head) {
     const { angle = 0, side } = info.head;
     const dx = col - info.head.x, dy = row - info.head.y;
@@ -313,7 +317,12 @@ function bake(cel: CelId, c: CoatId, acc: AccessoryId): Baked {
     if (ch !== ".") {
       const { part: p, fur } = region(cel, x, y, c);
       part[k] = p;
-      if (ch === "o") mat[k] = M.outline;
+      const mark = (i: number, j: number) => rows[y + j]?.[x + i] === "o";
+      // 橘貓毛上零星的短線，換到純色或花斑上會像多一隻眼睛
+      const stray = !striped && ch === "o" && p > 2 && [[-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0]].every(([i, j]) => !mark(i, j) && isFur(rows[y + j]?.[x + i]))
+        && !(mark(0, 1) && mark(0, 2)) && !(mark(0, -1) && mark(0, -2)) && !(mark(0, 1) && mark(0, -1));
+      if (stray) mat[k] = shade(fur, true);
+      else if (ch === "o") mat[k] = M.outline;
       else if (ch === "k") mat[k] = M.pink;
       else if (ch === "w") mat[k] = M.glint;
       else if (ch === "e") mat[k] = rows[y - 1]?.[x] === "e" ? M.iris : M.pupil; // 上緣瞳孔、下緣虹膜
@@ -341,10 +350,15 @@ const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k 
 /** 貼上身體底圖：前後半身可各自位移，越靠近腳底動得越少 */
 function drawBody(g: CatGrid, r: Rig, src: Baked) {
   const dir = r.face >= 0 ? 1 : -1, sx = Math.max(0.35, Math.abs(r.face)) * dir;
+  const breath = Math.round((r.stretch - 1) * 20);
+  // 增減的那一列要避開五官：睡覺在額頭以上、翻肚在兩眼之間
+  const pivot = r.body === "sleep" || r.body === "peek" ? -14 : r.body === "belly1" || r.body === "belly2" ? -11 : -9;
   for (let j = 1; j < ORIGIN_Y; j++) for (let i = 1; i < GRID_W - 1; i++) {
-    const h = (j + 0.5 - ORIGIN_Y + r.lift) / r.stretch; // 腳底為 0，往上為負
+    // 腳底為 0，往上為負。小幅伸縮（呼吸）整段平移、只在身體中段增減一列，輪廓線才不會忽粗忽細
+    const y = j + 0.5 - ORIGIN_Y + r.lift;
+    const h = Math.abs(r.stretch - 1) > 0.08 ? y / r.stretch : y < pivot ? Math.min(pivot, y + breath) : y;
     let col = (i + 0.5 - ORIGIN_X) / sx + CEL_W / 2, row = h + CEL_H - 1;
-    const w = smooth((col - 18) / 16), up = Math.max(0, Math.min(1, -h / 9));
+    const w = smooth((col - 18) / 16), up = Math.max(0, Math.min(1, (-h - 4) / 6));
     col -= (r.front.x + (r.rear.x - r.front.x) * w) * up;
     row -= (r.front.y + (r.rear.y - r.front.y) * w) * up;
     const c = Math.floor(col), q = Math.floor(row);
@@ -371,7 +385,7 @@ function drawHead(g: CatGrid, r: Rig, src: Baked) {
   const at = (col: number, row: number): number => {
     if (col < 0 || col >= CEL_W || row < 0 || row >= CEL_H) return 0;
     const m = src.mat[row * CEL_W + col];
-    if (!open || m >= 32) return m;
+    if (!open || turned || m >= 32) return m;
     for (const ex of EYES) {
       if (r.eye < 0.45) {
         if (row === 12 && col >= ex - 1 && col <= ex + 1) return M.outline;
@@ -399,6 +413,18 @@ function drawHead(g: CatGrid, r: Rig, src: Baked) {
     const k = j * GRID_W + i;
     g.mat[k] = best;
     g.part[k] = j + 0.5 - ORIGIN_Y + CEL_H - 1 - oy > 13.6 ? 2 : 1;
+  }
+  if (!open || !turned) return;
+  // 頭傾斜時眼睛保持方正，只移動位置，不會被轉成鋸齒
+  for (const ex of EYES) {
+    const dx = ex + 1 + gx - 22.5, dy = 13 - tall / 2 + gy - 18;
+    const cx = co * dx - si * dy + 22.5, cy = si * dx + co * dy + 18;
+    const x0 = Math.round((cx - CEL_W / 2 + ox) * sx + ORIGIN_X) - 1, y0 = Math.round(cy - CEL_H + 1 + oy - r.lift + ORIGIN_Y - tall / 2);
+    const shut = r.eye < 0.45;
+    for (let e = 0; e < (shut ? 1 : tall); e++) for (let i = shut ? -1 : 0; i < 2; i++) {
+      const k = (y0 + e + (shut ? tall - 1 : 0)) * GRID_W + x0 + i;
+      if (g.mat[k] && g.mat[k] < 32) g.mat[k] = shut ? M.outline : e === tall - 1 ? M.iris : M.pupil;
+    }
   }
 }
 
