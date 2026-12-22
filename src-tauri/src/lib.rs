@@ -124,7 +124,6 @@ pub fn run() {
             cat::play_cat,
             cat::feed_cat,
             cat::update_cat_profile,
-            cat::reload_cat,
             palettes::list_palettes,
             palettes::create_palette,
             palettes::rename_palette,

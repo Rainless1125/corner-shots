@@ -152,21 +152,6 @@ impl CatStore {
         write_record(&clean)
     }
 
-    /// 手動編輯 data/cat.json 後重新從磁碟讀取，免重開軟體即可套用
-    pub fn reload_from_disk(&self) -> Result<CatView, String> {
-        let path = file();
-        let text = fs::read_to_string(&path).map_err(|_| "尚未建立 data/cat.json 檔案".to_string())?;
-        let raw: CatRecord = serde_json::from_str(&text).map_err(|_| "data/cat.json 格式錯誤，請檢查 JSON 語法".to_string())?;
-        let clean = catlogic::sanitize_record(raw, now_ms());
-        let view = {
-            let mut g = self.inner.lock().unwrap();
-            g.record = clean.clone();
-            CatView::from_record(&g.record)
-        };
-        let _ = write_record(&clean);
-        Ok(view)
-    }
-
     fn tick(&self, elapsed_secs: u64, force_save: bool) -> (CatView, bool) {
         let (view, rec_to_save, rewarded) = {
             let mut g = self.inner.lock().unwrap();
@@ -292,13 +277,6 @@ pub fn update_cat_profile(
         (CatView::from_record(&g.record), g.record.clone())
     };
     write_record(&rec)?;
-    let _ = app.emit(EVENT_CHANGED, &view);
-    Ok(view)
-}
-
-#[tauri::command]
-pub fn reload_cat(app: AppHandle, cat: State<'_, SharedCat>) -> Result<CatView, String> {
-    let view = cat.reload_from_disk()?;
     let _ = app.emit(EVENT_CHANGED, &view);
     Ok(view)
 }

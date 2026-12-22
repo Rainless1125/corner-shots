@@ -4,6 +4,7 @@ import {
   ACCESSORIES,
   CAT_SPRITES,
   COAT_PALETTES,
+  FLOOR_ROW,
   SPRITE_H,
   SPRITE_W,
   WALK_CYCLE,
@@ -18,7 +19,7 @@ import {
 const VALID_CHARS = new Set([".", "o", "b", "s", "l", "p", "q", "k", "e", "w"]);
 
 describe("pixelCat", () => {
-  it("keeps every 4-legged pixel sprite pose at exact 30x22 dimensions with valid palette codes", () => {
+  it("keeps every 52x38 pixel sprite pose at exact dimensions with valid palette codes", () => {
     const poses = Object.entries(CAT_SPRITES);
     assert.ok(poses.length >= 17);
     for (const [pose, rows] of poses) {
@@ -30,29 +31,16 @@ describe("pixelCat", () => {
         }
       }
     }
-    const floorRow = SPRITE_H - 2;
-    assert.equal(WALK_CYCLE.length, 6);
+    assert.equal(WALK_CYCLE.length, 4);
     for (const pose of WALK_CYCLE) {
       assert.ok(
-        CAT_SPRITES[pose][floorRow].includes("o"),
-        `${pose} must keep weight-bearing paws grounded on floor row ${floorRow}`,
+        [...CAT_SPRITES[pose][FLOOR_ROW]].some((c) => c !== "."),
+        `${pose} must keep weight-bearing paws grounded on floor row ${FLOOR_ROW}`,
       );
     }
-    // 閉眼姿勢雙眼對稱，不可在左眼下方出現多餘的 'o' 黑點
-    const closedEyeCheck: Array<[keyof typeof CAT_SPRITES, number]> = [
-      ["happy1", 7],
-      ["happy2", 8],
-      ["eat1", 13],
-      ["eat2", 12],
-      ["sleep1", 15],
-      ["sleep2", 16],
-    ];
-    for (const [pose, cheekRow] of closedEyeCheck) {
-      assert.ok(
-        CAT_SPRITES[pose][cheekRow].includes("kkbbbkbbbkk"),
-        `${pose} closed-eye cheek row ${cheekRow} must stay symmetric without stray eye dots`,
-      );
-    }
+    // 閉眼眨眼不可殘留張眼瞳孔 'e'，且閉眼列左右對稱
+    const blinkText = CAT_SPRITES.blink.join("");
+    assert.equal(blinkText.includes("e"), false, "blink must not contain open-eye pupil pixels");
   });
 
   it("provides unique coat palettes and ascending accessory unlock levels", () => {

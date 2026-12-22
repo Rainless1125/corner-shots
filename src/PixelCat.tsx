@@ -52,10 +52,10 @@ interface Props {
   onInputFocus: (on: boolean) => void;
 }
 
-type SimMode = "idle" | "walk" | "sleep" | "happy" | "go_eat" | "eat" | "play";
+type SimMode = "idle" | "walk" | "groom" | "sleep" | "happy" | "go_eat" | "eat" | "play";
 
-const BOWL_EAT_X = 22;
-const CAT_BASE_Y = FLOOR_Y - 1;
+const BOWL_EAT_X = 28;
+const CAT_BASE_Y = FLOOR_Y - 6;
 
 export function PixelCat({ onToast, onInputFocus }: Props) {
   const [cat, setCat] = useState<CatView | null>(null);
@@ -86,12 +86,12 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     mode: "idle" as SimMode,
     modeUntil: 0,
     lastInteract: performance.now(),
-    catX: 60,
-    targetX: 60,
+    catX: 70,
+    targetX: 70,
     facingLeft: true,
     walkDist: 0,
-    wandX: 92,
-    wandY: 36,
+    wandX: 124,
+    wandY: 48,
     bowlFilled: false,
     frameTick: 0,
     particles: [] as PixelParticle[],
@@ -107,7 +107,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
   const spawnBurst = useCallback((kind: PixelParticle["kind"], count: number, text?: string, color?: string) => {
     const s = simRef.current;
     const cx = s.catX + SPRITE_W / 2;
-    const cy = CAT_BASE_Y + 1;
+    const cy = CAT_BASE_Y + 4;
     if (kind === "text" && text) {
       const leftPct = Math.max(14, Math.min(86, (cx / ROOM_W) * 100));
       setFloatBadge({ id: badgeSeq.current++, text, leftPct, gold: color !== "#38BDF8" });
@@ -117,12 +117,12 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     }
     for (let i = 0; i < count; i++) {
       s.particles.push({
-        x: cx + (Math.random() - 0.5) * 12,
-        y: cy - Math.random() * 4,
-        vx: (Math.random() - 0.5) * 0.2,
-        vy: -0.18 - Math.random() * 0.14,
-        life: 36 + Math.floor(Math.random() * 16),
-        maxLife: 52,
+        x: cx + (Math.random() - 0.5) * 18,
+        y: cy - Math.random() * 5,
+        vx: (Math.random() - 0.5) * 0.28,
+        vy: -0.24 - Math.random() * 0.16,
+        life: 38 + Math.floor(Math.random() * 16),
+        maxLife: 54,
         kind,
         color,
       });
@@ -282,16 +282,16 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
       const cur = catRef.current;
       const isTease = teasingRef.current;
 
-      // 更新行為狀態機（移動距離同步 6 格落地步態，每移動 2px 換一格，杜絕腳步打滑）
+      // 更新行為狀態機（移動距離同步 4 格自然步態，每走 4.2px 換一格、零打滑）
       if (s.mode === "go_eat") {
         const dx = BOWL_EAT_X - s.catX;
-        if (Math.abs(dx) <= 1.2) {
+        if (Math.abs(dx) <= 1.4) {
           s.catX = BOWL_EAT_X;
           s.facingLeft = true;
           s.mode = "eat";
           s.modeUntil = now + 2600;
         } else {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.034);
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.044);
           s.facingLeft = dx < 0;
           s.catX += stepDx;
           s.walkDist += Math.abs(stepDx);
@@ -307,11 +307,11 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.modeUntil = now + 900;
         }
       } else if (isTease && s.mode !== "play") {
-        // 逗貓模式：四足小跑追著羽毛，靠近就伏低飛撲！
-        const target = Math.max(16, Math.min(ROOM_W - SPRITE_W - 10, s.wandX - SPRITE_W / 2));
+        // 逗貓模式：四足小跑追著羽毛，靠近就伸展飛撲！
+        const target = Math.max(20, Math.min(ROOM_W - SPRITE_W - 12, s.wandX - SPRITE_W / 2));
         const dx = target - s.catX;
-        if (Math.abs(dx) > 5) {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.036);
+        if (Math.abs(dx) > 7) {
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.046);
           s.facingLeft = dx < 0;
           s.catX += stepDx;
           s.walkDist += Math.abs(stepDx);
@@ -319,25 +319,25 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
         } else {
           s.facingLeft = s.wandX < s.catX + SPRITE_W / 2;
           s.mode = "play";
-          s.modeUntil = now + 800;
+          s.modeUntil = now + 900;
           if (now - lastPounceIpcRef.current > 1800) {
             lastPounceIpcRef.current = now;
             void doPlay();
           }
         }
-      } else if (s.mode === "happy" || s.mode === "play") {
+      } else if (s.mode === "happy" || s.mode === "play" || s.mode === "groom") {
         if (now >= s.modeUntil) {
           s.mode = "idle";
           s.modeUntil = now + 2400;
         }
       } else if (s.mode === "walk") {
         const dx = s.targetX - s.catX;
-        if (Math.abs(dx) <= 1) {
+        if (Math.abs(dx) <= 1.2) {
           s.catX = s.targetX;
           s.mode = "idle";
           s.modeUntil = now + 2400 + Math.random() * 2800;
         } else {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.019);
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.024);
           s.facingLeft = dx < 0;
           s.catX += stepDx;
           s.walkDist += Math.abs(stepDx);
@@ -345,23 +345,27 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
       } else if (s.mode === "sleep") {
         if (s.frameTick % 45 === 0) {
           s.particles.push({
-            x: s.catX + (s.facingLeft ? 4 : 18),
-            y: CAT_BASE_Y + 6,
-            vx: 0.06,
-            vy: -0.11,
+            x: s.catX + (s.facingLeft ? 12 : 34),
+            y: CAT_BASE_Y + 12,
+            vx: 0.08,
+            vy: -0.14,
             life: 52,
             maxLife: 52,
             kind: "zzz",
           });
         }
       } else {
-        // idle：靜置一陣子會四足散步，超過 22 秒沒互動會捲成圓滾滾甜甜圈打盹
+        // idle：偶爾悠閒散步或舔爪洗臉，超過 22 秒沒互動會捲成毛球打盹
         if (now - s.lastInteract > 22000) {
           s.mode = "sleep";
         } else if (now >= s.modeUntil) {
-          if (Math.random() < 0.65) {
-            s.targetX = 28 + Math.random() * 62;
+          const roll = Math.random();
+          if (roll < 0.52) {
+            s.targetX = 36 + Math.random() * 76;
             s.mode = "walk";
+          } else if (roll < 0.8) {
+            s.mode = "groom";
+            s.modeUntil = now + 2600;
           } else {
             s.modeUntil = now + 2000 + Math.random() * 2000;
           }
@@ -377,19 +381,21 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
         if (p.life <= 0) s.particles.splice(i, 1);
       }
 
-      // 決定精靈動作影格（走路以實際移動距離驅動 6 格落地步態）
+      // 決定精靈動作影格
       let pose: CatPose = "sit1";
       const t = s.frameTick;
       if (s.mode === "walk" || s.mode === "go_eat") {
-        pose = WALK_CYCLE[Math.floor(s.walkDist / 2) % WALK_CYCLE.length];
+        pose = WALK_CYCLE[Math.floor(s.walkDist / 4.2) % WALK_CYCLE.length];
+      } else if (s.mode === "groom") {
+        pose = Math.floor(t / 22) % 2 === 0 ? "groom1" : "groom2";
       } else if (s.mode === "happy") {
-        pose = Math.floor(t / 11) % 2 === 0 ? "happy1" : "happy2";
+        pose = Math.floor(t / 14) % 2 === 0 ? "happy1" : "happy2";
       } else if (s.mode === "eat") {
-        pose = Math.floor(t / 12) % 2 === 0 ? "eat1" : "eat2";
+        pose = Math.floor(t / 14) % 2 === 0 ? "eat1" : "eat2";
       } else if (s.mode === "play") {
-        pose = Math.floor(t / 12) % 2 === 0 ? "play1" : "play2";
+        pose = Math.floor(t / 18) % 2 === 0 ? "play1" : "play2";
       } else if (s.mode === "sleep") {
-        pose = Math.floor(t / 32) % 2 === 0 ? "sleep1" : "sleep2";
+        pose = Math.floor(t / 34) % 2 === 0 ? "sleep1" : "sleep2";
       } else {
         if (t % 170 >= 162) pose = "blink";
         else pose = Math.floor(t / 28) % 2 === 0 ? "sit1" : "sit2";
@@ -430,8 +436,8 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     const rect = e.currentTarget.getBoundingClientRect();
     const lx = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * ROOM_W;
     const ly = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * ROOM_H;
-    simRef.current.wandX = Math.max(8, Math.min(ROOM_W - 8, lx));
-    simRef.current.wandY = Math.max(12, Math.min(FLOOR_Y + 8, ly));
+    simRef.current.wandX = Math.max(12, Math.min(ROOM_W - 12, lx));
+    simRef.current.wandY = Math.max(16, Math.min(FLOOR_Y + 12, ly));
     simRef.current.lastInteract = performance.now();
   };
 
@@ -476,20 +482,6 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
       const updated = await invoke<CatView>("update_cat_profile", { accessory });
       setCat(updated);
       spawnBurst("star", 3);
-    } catch (e) {
-      onToast(String(e));
-    }
-  };
-
-  const reloadJson = async () => {
-    try {
-      const updated = await invoke<CatView>("reload_cat");
-      setCat(updated);
-      setNameDraft(updated.name);
-      setNextSecs(updated.nextRewardSecs);
-      prevCansRef.current = updated.cans;
-      prevMinutesRef.current = updated.totalMinutes;
-      onToast("已重新讀取 data/cat.json", "info");
     } catch (e) {
       onToast(String(e));
     }
@@ -611,14 +603,6 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
             onClick={() => setCustomOpen((v) => !v)}
           >
             改名・外觀
-          </button>
-          <button
-            type="button"
-            className="cat-link"
-            title="手動編輯 data/cat.json 後可點此立即重新讀取"
-            onClick={() => { void reloadJson(); }}
-          >
-            重讀 JSON
           </button>
         </div>
       </div>

@@ -49,7 +49,7 @@ test.describe("工具分頁：療癒貓咪（像素風）", () => {
     await expect(feedBtn).toBeDisabled();
   });
 
-  test("可改名（含焦點保護）、切換花色、配戴已解鎖配件，以及重讀 data/cat.json", async ({ app, page }) => {
+  test("可改名（含焦點保護）、切換花色與配戴已解鎖配件，且介面不顯示重讀 JSON 按鈕", async ({ app, page }) => {
     await app.open({
       tab: "tools",
       cat: { name: "橘子", level: 2, cans: 3 },
@@ -98,8 +98,7 @@ test.describe("工具分頁：療癒貓咪（像素風）", () => {
     await expect(page.locator(".cat-can-pill")).toContainText("4");
     await expect(page.locator(".cat-foot-meta")).toContainText("已陪伴 30 分鐘");
 
-    // 點重讀 JSON 呼叫 reload_cat
-    await page.getByRole("button", { name: "重讀 JSON" }).click();
-    expect(await app.calls(/^reload_cat$/)).toEqual(["reload_cat"]);
+    // 介面不主動顯示重讀 JSON 按鈕
+    await expect(page.getByRole("button", { name: /重讀/ })).toHaveCount(0);
   });
 });

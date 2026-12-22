@@ -212,7 +212,6 @@ function installMock(
         case "close_all_pin_windows":
           return;
         case "get_cat":
-        case "reload_cat":
           return catView();
         case "pet_cat": {
           st.cat.totalPets += 1;
