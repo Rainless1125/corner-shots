@@ -6,15 +6,18 @@
  */
 
 import {
-  CAT_SPRITES,
+  CAT_SPRITES as BASE_SPRITES,
   FLOOR_ROW,
   SPRITE_H,
   SPRITE_W,
   WALK_CYCLE,
-  type CatPose,
+  type CatPose as BasePose,
 } from "./catSprites.ts";
+import { CAT_INTERACTION_SPRITES } from "./catInteractionSprites.ts";
 
-export { CAT_SPRITES, FLOOR_ROW, SPRITE_H, SPRITE_W, WALK_CYCLE, type CatPose };
+export type CatPose = BasePose | keyof typeof CAT_INTERACTION_SPRITES;
+export const CAT_SPRITES: Record<CatPose, readonly string[]> = { ...BASE_SPRITES, ...CAT_INTERACTION_SPRITES };
+export { FLOOR_ROW, SPRITE_H, SPRITE_W, WALK_CYCLE };
 
 export type CoatId = "orange" | "calico" | "tuxedo" | "tabby" | "white" | "black";
 export type AccessoryId = "none" | "bell" | "bow" | "scarf" | "glasses" | "crown";
@@ -178,7 +181,10 @@ export function timeOfDayPhase(hour: number): TimePhase {
   return "night";
 }
 
-export type DialogueKind = "pet" | "feed" | "play" | "wake" | "levelup" | "reward" | "idle" | "hungry";
+export type DialogueKind = 
+  | "pet" | "chin" | "back" | "belly" | "swat" | "eating"
+  | "feed" | "smell" | "play" | "miss"
+  | "wake" | "greet" | "levelup" | "reward" | "idle" | "hungry" | "lonely";
 
 const DIALOGUES: Record<DialogueKind, readonly string[]> = {
   pet: [
@@ -187,6 +193,46 @@ const DIALOGUES: Record<DialogueKind, readonly string[]> = {
     "再多摸兩下嘛～",
     "給你充個電，繼續加油喵！",
     "喵嗚～手手好溫暖～",
+  ],
+  chin: [
+    "對對對…就是那裡喵～",
+    "下巴再抓一下下嘛～",
+    "呼嚕呼嚕呼嚕…",
+  ],
+  back: [
+    "屁股自己翹起來了喵！",
+    "順著毛摸，很懂喔～",
+  ],
+  belly: [
+    "只給你摸一下下喔～",
+    "肚肚軟軟的吧喵～",
+    "本喵今天很信任你！",
+  ],
+  swat: [
+    "好了好了，摸太久了啦！",
+    "啪！肚肚額度用完了喵～",
+  ],
+  eating: [
+    "先讓我吃完嘛喵～",
+    "嚼嚼嚼…等等再摸～",
+  ],
+  smell: [
+    "罐罐！罐罐！",
+    "是開罐頭的聲音！",
+  ],
+  miss: [
+    "咦？跑去哪了？",
+    "差一點點喵！",
+    "剛剛那是熱身啦！",
+  ],
+  greet: [
+    "你回來啦喵！",
+    "等你好久了喵～",
+    "來了來了～今天也一起加油！",
+  ],
+  lonely: [
+    "陪我玩一下嘛…",
+    "摸摸我好不好喵？",
   ],
   feed: [
     "嗷嗚嗷嗚！最愛魚罐頭了！",
@@ -249,6 +295,8 @@ export interface RoomRenderState {
   pose: CatPose;
   catX: number;
   catY: number;
+  /** 飛撲離地的高度；影子留在地面 */
+  lift?: number;
   facingLeft: boolean;
   teasing: boolean;
   wandX: number;
@@ -271,6 +319,10 @@ interface HeadAnchor {
   eyeY: number;
   neckY: number;
   side: boolean;
+  /** 頭歪一邊時，每往右一格要往下幾格 */
+  slope?: number;
+  /** 側躺：頭頂朝左、下巴朝右，配件跟著轉 90 度 */
+  lying?: boolean;
 }
 
 /** 每個動作的頭部與頸部精準錨點（支援正面／側面兩種配件視角） */
@@ -292,6 +344,25 @@ const HEAD_ANCHOR: Record<CatPose, HeadAnchor> = {
   play2: { cx: 13, crownY: 4, eyeY: 13, neckY: 20, side: false },
   sleep1: { cx: 17, crownY: 17, eyeY: 25, neckY: 31, side: false },
   sleep2: { cx: 17, crownY: 17, eyeY: 25, neckY: 31, side: false },
+  peek: { cx: 17, crownY: 17, eyeY: 25, neckY: 31, side: false },
+  lookL: { cx: 21, crownY: 1, eyeY: 11, neckY: 19, side: false },
+  lookR: { cx: 23, crownY: 1, eyeY: 11, neckY: 19, side: false },
+  lookU: { cx: 22, crownY: 0, eyeY: 9, neckY: 19, side: false },
+  tilt: { cx: 23, crownY: 2, eyeY: 12, neckY: 19, side: false, slope: 0.28 },
+  pet1: { cx: 22, crownY: 3, eyeY: 12, neckY: 20, side: false },
+  pet2: { cx: 23, crownY: 4, eyeY: 13, neckY: 21, side: false },
+  chin1: { cx: 22, crownY: 0, eyeY: 8, neckY: 19, side: false },
+  chin2: { cx: 21, crownY: 0, eyeY: 8, neckY: 19, side: false },
+  yawn1: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
+  yawn2: { cx: 22, crownY: 1, eyeY: 11, neckY: 20, side: false },
+  meow1: { cx: 22, crownY: 1, eyeY: 10, neckY: 19, side: false },
+  meow2: { cx: 22, crownY: 0, eyeY: 9, neckY: 19, side: false },
+  crouch1: { cx: 19, crownY: 13, eyeY: 20, neckY: 28, side: false },
+  crouch2: { cx: 19, crownY: 13, eyeY: 20, neckY: 28, side: false },
+  rub1: { cx: 11, crownY: 6, eyeY: 15, neckY: 22, side: true },
+  rub2: { cx: 11, crownY: 5, eyeY: 14, neckY: 21, side: true },
+  belly1: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false, lying: true },
+  belly2: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false, lying: true },
 };
 
 function drawSprite(
@@ -340,8 +411,14 @@ function drawAccessory(
   if (acc === "none") return;
   const rx = Math.round(x);
   const ry = Math.round(y);
-  const { cx, crownY, eyeY, neckY, side } = HEAD_ANCHOR[pose];
-  const put = (col: number, row: number, color: string) => {
+  const { cx, crownY, eyeY, neckY, side, slope = 0, lying = false } = HEAD_ANCHOR[pose];
+  const put = (c: number, r: number, color: string) => {
+    let col = c;
+    let row = r + Math.round((c - cx) * slope);
+    if (lying) {
+      row = 27 - (c - cx);
+      col = r + Math.round((27 - row) * 0.22);
+    }
     if (col < 0 || col >= SPRITE_W || row < 0 || row >= SPRITE_H) return;
     const px = flipX ? SPRITE_W - 1 - col : col;
     ctx.fillStyle = color;
@@ -400,7 +477,7 @@ function drawAccessory(
     return;
   }
 
-  if (pose === "sleep1" || pose === "sleep2") return;
+  if (pose === "sleep1" || pose === "sleep2" || pose === "peek") return;
 
   if (acc === "bell") {
     const start = side ? -5 : -5;
@@ -718,7 +795,11 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
     st.pose.startsWith("walk") ||
     st.pose.startsWith("sleep") ||
     st.pose.startsWith("eat") ||
-    st.pose.startsWith("play");
+    st.pose.startsWith("play") ||
+    st.pose.startsWith("belly") ||
+    st.pose.startsWith("crouch") ||
+    st.pose.startsWith("rub") ||
+    st.pose === "peek";
   const shadowW = widePose ? 38 : 26;
   const shadowX = Math.round(st.catX + (SPRITE_W - shadowW) / 2);
   const shadowY = Math.round(st.catY + FLOOR_ROW);
@@ -728,8 +809,9 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
   ctx.fillRect(shadowX + 2, shadowY + 2, shadowW - 4, 1);
 
   // 9. 繪製 52×38 像素貓咪與配件
-  drawSprite(ctx, sprite, palette, st.catX, st.catY, flipX);
-  drawAccessory(ctx, st.accessory, st.pose, st.catX, st.catY, flipX);
+  const drawY = st.catY - (st.lift ?? 0);
+  drawSprite(ctx, sprite, palette, st.catX, drawY, flipX);
+  drawAccessory(ctx, st.accessory, st.pose, st.catX, drawY, flipX);
 
   // 10. 逗貓棒（逗貓模式開啟時跟隨滑鼠）
   if (st.teasing) {

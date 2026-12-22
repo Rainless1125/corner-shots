@@ -1,6 +1,6 @@
 /**
  * 療癒貓咪互動用的新增影格（52×38，色碼與 catSprites.ts 相同，方向性動作朝左）。
- * 草稿：待確認畫面後才接進動作狀態機。
+ * 由 catSim.ts 的 catPose 決定何時使用。
  */
 export const CAT_INTERACTION_SPRITES = {
   lookL: [

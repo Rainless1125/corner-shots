@@ -4,23 +4,41 @@ import { listen } from "@tauri-apps/api/event";
 import {
   ACCESSORIES,
   COAT_PALETTES,
-  FLOOR_Y,
   ROOM_H,
   ROOM_W,
-  SPRITE_H,
   SPRITE_W,
-  WALK_CYCLE,
   catTitle,
   formatCompanionTime,
   formatCountdown,
   pickDialogue,
   renderCatRoom,
   type AccessoryId,
-  type CatPose,
   type CoatId,
   type DialogueKind,
   type PixelParticle,
 } from "./lib/pixelCat";
+import {
+  CAT_BASE_Y,
+  catPose,
+  cheerCat,
+  createCatSim,
+  feedCat,
+  flickWand,
+  greetCat,
+  hitZone,
+  isAsleep,
+  isEating,
+  moveCursor,
+  moveWand,
+  petOnce,
+  pokeRoom,
+  startTease,
+  stepCat,
+  strokeEnd,
+  strokeMove,
+  strokeStart,
+  type PetZone,
+} from "./lib/catSim";
 
 export interface CatView {
   name: string;
@@ -53,10 +71,13 @@ interface Props {
   onInputFocus: (on: boolean) => void;
 }
 
-type SimMode = "idle" | "walk" | "groom" | "sleep" | "happy" | "go_eat" | "eat" | "play";
+/** 上次畫面上看到的進度與離開時間；放在模組層，切換分頁（元件卸載）後仍記得 */
+const memory = {
+  seen: null as { cans: number; level: number; totalMinutes: number } | null,
+  leftAt: null as number | null,
+};
 
-const BOWL_EAT_X = 28;
-const CAT_BASE_Y = FLOOR_Y - 6;
+const ZONE_TALK: Record<PetZone, DialogueKind> = { head: "pet", chin: "chin", back: "back", belly: "belly" };
 
 export function PixelCat({ active, onToast, onInputFocus }: Props) {
   const [cat, setCat] = useState<CatView | null>(null);
@@ -67,6 +88,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
   const [speech, setSpeech] = useState<string | null>(null);
   const [floatBadge, setFloatBadge] = useState<{ id: number; text: string; leftPct: number; gold?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [eating, setEating] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const speechTimer = useRef<number>();
@@ -75,28 +97,19 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
   const focusedRef = useRef(false);
   const catRef = useRef<CatView | null>(null);
   const teasingRef = useRef(false);
-  const prevCansRef = useRef<number | null>(null);
-  const prevMinutesRef = useRef<number | null>(null);
-  const dialogueSeed = useRef(1);
-  const lastPounceIpcRef = useRef(0);
+  const dialogueSeed = useRef(Math.floor(Math.random() * 60));
+  const activeRef = useRef(active);
+  const onInputFocusRef = useRef(onInputFocus);
+  /** 餵食的經驗值與升級，等牠真的吃到了才慶祝 */
+  const mealRef = useRef<CatActionResult | null>(null);
 
   catRef.current = cat;
   teasingRef.current = teasing;
+  activeRef.current = active;
+  onInputFocusRef.current = onInputFocus;
 
-  const simRef = useRef({
-    mode: "idle" as SimMode,
-    modeUntil: 0,
-    lastInteract: performance.now(),
-    catX: 70,
-    targetX: 70,
-    facingLeft: true,
-    walkDist: 0,
-    wandX: 124,
-    wandY: 48,
-    bowlFilled: false,
-    frameTick: 0,
-    particles: [] as PixelParticle[],
-  });
+  const simRef = useRef(createCatSim());
+  const particlesRef = useRef<PixelParticle[]>([]);
 
   const say = useCallback((kind: DialogueKind, customText?: string) => {
     const text = customText ?? pickDialogue(kind, dialogueSeed.current++);
@@ -108,7 +121,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
   const spawnBurst = useCallback((kind: PixelParticle["kind"], count: number, text?: string, color?: string) => {
     const s = simRef.current;
     const cx = s.catX + SPRITE_W / 2;
-    const cy = CAT_BASE_Y + 4;
+    const cy = CAT_BASE_Y + (isAsleep(s) || s.mode === "pet_belly" ? 14 : 4);
     if (kind === "text" && text) {
       const leftPct = Math.max(14, Math.min(86, (cx / ROOM_W) * 100));
       setFloatBadge({ id: badgeSeq.current++, text, leftPct, gold: color !== "#38BDF8" });
@@ -117,7 +130,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
       return;
     }
     for (let i = 0; i < count; i++) {
-      s.particles.push({
+      particlesRef.current.push({
         x: cx + (Math.random() - 0.5) * 18,
         y: cy - Math.random() * 5,
         vx: (Math.random() - 0.5) * 0.28,
@@ -130,152 +143,144 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
     }
   }, []);
 
-  // 載入貓咪資料並監聽後端 30 分鐘計時與存檔變更
+  const celebrateLevel = useCallback((view: CatView) => {
+    say("levelup", `升到 Lv.${view.level}「${catTitle(view.level)}」啦喵！`);
+    spawnBurst("star", 7, undefined, "#FACC15");
+    spawnBurst("text", 1, `LV.${view.level}!`, "#FDE047");
+    onToast(`${view.name} 升到 Lv.${view.level}！`, "info");
+  }, [onToast, say, spawnBurst]);
+
+  const markSeen = (view: CatView) => {
+    memory.seen = { cans: view.cans, level: view.level, totalMinutes: view.totalMinutes };
+  };
+
+  const applyView = useCallback((view: CatView) => {
+    setCat(view);
+    setNextSecs(view.nextRewardSecs);
+    setNameDraft((cur) => (focusedRef.current ? cur : view.name));
+  }, []);
+
+  /** 陪伴獎勵（可能是視窗收起時拿到的）只在看得到的時候慶祝；回傳有沒有慶祝 */
+  const celebrateProgress = useCallback((view: CatView): boolean => {
+    const seen = memory.seen;
+    markSeen(view);
+    if (!seen || view.totalMinutes <= seen.totalMinutes) return false;
+    const cans = view.cans - seen.cans;
+    const leveled = view.level > seen.level;
+    if (cans <= 0 && !leveled) return false;
+    cheerCat(simRef.current, 1_800);
+    if (leveled) {
+      celebrateLevel(view);
+    } else {
+      say("reward", cans > 1 ? `你忙的時候，我攢了 ${cans} 個罐頭喵！` : undefined);
+      spawnBurst("star", 5, undefined, "#FACC15");
+      spawnBurst("text", 1, `+${cans} 罐頭`, "#38BDF8");
+    }
+    return true;
+  }, [celebrateLevel, say, spawnBurst]);
+
+  // 後端每 30 秒與每次互動都會推送最新狀態
   useEffect(() => {
     let alive = true;
-    const applyView = (next: CatView) => {
-      if (!alive) return;
-      const hadPrev = prevMinutesRef.current !== null && prevCansRef.current !== null;
-      if (hadPrev && next.totalMinutes > (prevMinutesRef.current ?? 0) && next.cans > (prevCansRef.current ?? 0)) {
-        say("reward");
-        spawnBurst("star", 5, undefined, "#FACC15");
-        spawnBurst("text", 1, "+1 罐頭", "#38BDF8");
-      }
-      prevMinutesRef.current = next.totalMinutes;
-      prevCansRef.current = next.cans;
-      setCat(next);
-      setNextSecs(next.nextRewardSecs);
-      setNameDraft((cur) => (focusedRef.current ? cur : next.name));
-    };
-
-    invoke<CatView>("get_cat")
-      .then((view) => {
-        applyView(view);
-        if (view.hunger <= 35) say("hungry");
-        else say("idle");
-      })
-      .catch((e) => onToast(String(e)));
-
     let unlisten: (() => void) | undefined;
-    listen<CatView>("cat-changed", (e) => applyView(e.payload)).then((u) => { unlisten = u; }).catch(() => {});
-
+    listen<CatView>("cat-changed", (e) => {
+      if (!alive) return;
+      applyView(e.payload);
+      if (activeRef.current) celebrateProgress(e.payload);
+    }).then((u) => { if (alive) unlisten = u; else u(); }).catch(() => {});
     return () => {
       alive = false;
       unlisten?.();
-      clearTimeout(speechTimer.current);
-      clearTimeout(badgeTimer.current);
-      if (focusedRef.current) onInputFocus(false);
     };
-  }, [onToast, onInputFocus, say, spawnBurst]);
+  }, [applyView, celebrateProgress]);
 
-  // 視窗開啟時才每秒平順遞減倒數；收起時完全停止計時器零耗電，重新彈出時向後端對時
+  useEffect(() => () => {
+    clearTimeout(speechTimer.current);
+    clearTimeout(badgeTimer.current);
+    if (focusedRef.current) onInputFocusRef.current(false);
+  }, []);
+
+  // 視窗開啟：向後端對時、迎接主人，並開始每秒倒數；收起時計時器完全停止
   useEffect(() => {
     if (!active) return;
+    let alive = true;
+    const away = memory.leftAt === null ? null : Date.now() - memory.leftAt;
     invoke<CatView>("get_cat")
       .then((view) => {
-        setCat(view);
-        setNextSecs(view.nextRewardSecs);
-        prevCansRef.current = view.cans;
-        prevMinutesRef.current = view.totalMinutes;
+        if (!alive) return;
+        applyView(view);
+        const how = greetCat(simRef.current, away, view.hunger);
+        if (celebrateProgress(view)) return;
+        if (how === "wake") say("wake");
+        else if (how === "run") say("greet");
       })
-      .catch(() => {});
-    const id = window.setInterval(() => {
-      setNextSecs((s) => (s > 1 ? s - 1 : 0));
-    }, 1000);
-    return () => clearInterval(id);
-  }, [active]);
+      .catch((e) => onToast(String(e)));
+    const id = window.setInterval(() => setNextSecs((s) => (s > 1 ? s - 1 : 0)), 1000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      memory.leftAt = Date.now();
+      strokeEnd(simRef.current);
+      setSpeech(null);
+    };
+  }, [active, applyView, celebrateProgress, onToast, say]);
 
-  // 反應互動結果（含升等慶祝與經驗飄字）
-  const handleActionResult = useCallback(
-    (kind: "pet" | "feed" | "play", res: CatActionResult, wokeUp = false) => {
-      setCat(res.cat);
-      setNextSecs(res.cat.nextRewardSecs);
-      prevCansRef.current = res.cat.cans;
-      prevMinutesRef.current = res.cat.totalMinutes;
-
-      if (res.leveledUp > 0) {
-        say("levelup", `升到 Lv.${res.cat.level}「${catTitle(res.cat.level)}」啦喵！`);
-        spawnBurst("star", 7, undefined, "#FACC15");
-        spawnBurst("text", 1, `LV.${res.cat.level}!`, "#FDE047");
-        onToast(`${res.cat.name} 升到 Lv.${res.cat.level}！`, "info");
-      } else {
-        say(wokeUp ? "wake" : kind);
-        if (res.expGained > 0) {
-          spawnBurst("text", 1, `+${res.expGained} EXP`, "#FDE047");
-        }
-      }
-    },
-    [onToast, say, spawnBurst],
-  );
-
-  const doPet = useCallback(async () => {
-    const s = simRef.current;
-    const wokeUp = s.mode === "sleep";
-    s.lastInteract = performance.now();
-    s.mode = "happy";
-    s.modeUntil = performance.now() + 1400;
-    s.bowlFilled = false;
-    spawnBurst("heart", 3);
+  const doPet = useCallback(async (zone: PetZone, opts: { woke?: boolean; quiet?: boolean } = {}) => {
+    spawnBurst("heart", opts.quiet ? 1 : 3);
+    if (isEating(simRef.current)) say("eating");
+    else if (!opts.quiet) say(opts.woke ? "wake" : ZONE_TALK[zone]);
     try {
       const res = await invoke<CatActionResult>("pet_cat");
-      handleActionResult("pet", res, wokeUp);
+      applyView(res.cat);
+      markSeen(res.cat);
+      if (res.leveledUp > 0) celebrateLevel(res.cat);
+      else if (res.expGained > 0) spawnBurst("text", 1, `+${res.expGained} EXP`, "#FDE047");
     } catch (e) {
       onToast(String(e));
     }
-  }, [handleActionResult, onToast, spawnBurst]);
+  }, [applyView, celebrateLevel, onToast, say, spawnBurst]);
 
   const doPlay = useCallback(async () => {
-    const s = simRef.current;
-    const wokeUp = s.mode === "sleep";
-    s.lastInteract = performance.now();
-    s.mode = "play";
-    s.modeUntil = performance.now() + 1300;
     spawnBurst("star", 4);
-    spawnBurst("heart", 2);
+    say("play");
     try {
       const res = await invoke<CatActionResult>("play_cat");
-      handleActionResult("play", res, wokeUp);
+      applyView(res.cat);
+      markSeen(res.cat);
+      if (res.leveledUp > 0) celebrateLevel(res.cat);
+      else if (res.expGained > 0) spawnBurst("text", 1, `+${res.expGained} EXP`, "#FDE047");
     } catch (e) {
       onToast(String(e));
     }
-  }, [handleActionResult, onToast, spawnBurst]);
+  }, [applyView, celebrateLevel, onToast, say, spawnBurst]);
 
   const doFeed = useCallback(async () => {
-    if (busy) return;
+    if (busy || isEating(simRef.current)) return;
     setBusy(true);
     try {
       const res = await invoke<CatActionResult>("feed_cat");
+      mealRef.current = res;
+      applyView(res.cat);
+      markSeen(res.cat);
       setTeasing(false);
-      const s = simRef.current;
-      s.lastInteract = performance.now();
-      s.bowlFilled = true;
-      s.mode = "go_eat";
-      s.targetX = BOWL_EAT_X;
-      s.modeUntil = performance.now() + 4000;
-      spawnBurst("heart", 4);
-      handleActionResult("feed", res);
+      setEating(true);
+      feedCat(simRef.current);
+      say("smell");
     } catch (e) {
       onToast(String(e));
     } finally {
       setBusy(false);
     }
-  }, [busy, handleActionResult, onToast, spawnBurst]);
+  }, [applyView, busy, onToast, say]);
 
   const toggleTease = () => {
-    setTeasing((prev) => {
-      const next = !prev;
-      if (next) {
-        const s = simRef.current;
-        s.lastInteract = performance.now();
-        if (s.mode === "sleep") {
-          s.mode = "idle";
-          say("wake");
-        } else {
-          say("play", "移動滑鼠揮動逗貓棒，點一下就撲過來喵！");
-        }
-      }
-      return next;
-    });
+    const on = !teasing;
+    setTeasing(on);
+    if (!on) return;
+    const woke = isAsleep(simRef.current);
+    startTease(simRef.current);
+    if (woke) say("wake");
+    else say("play", "揮動羽毛逗牠，點一下牠就會撲過來喵！");
   };
 
   // 像素房間動畫迴圈（只在「療癒貓咪」分頁且視窗顯示時執行，視窗隱藏即完全停轉零耗電）
@@ -285,131 +290,47 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
     let lastTs = performance.now();
 
     const step = (now: number) => {
-      const dt = Math.min(50, Math.max(8, now - lastTs));
+      const dt = Math.min(50, Math.max(0, now - lastTs));
       lastTs = now;
       const s = simRef.current;
-      s.frameTick += 1;
-
       const cur = catRef.current;
       const isTease = teasingRef.current;
 
-      // 更新行為狀態機（移動距離同步 4 格自然步態，每走 4.2px 換一格、零打滑）
-      if (s.mode === "go_eat") {
-        const dx = BOWL_EAT_X - s.catX;
-        if (Math.abs(dx) <= 1.4) {
-          s.catX = BOWL_EAT_X;
-          s.facingLeft = true;
-          s.mode = "eat";
-          s.modeUntil = now + 2600;
-        } else {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.044);
-          s.facingLeft = dx < 0;
-          s.catX += stepDx;
-          s.walkDist += Math.abs(stepDx);
-        }
-      } else if (s.mode === "eat") {
-        s.facingLeft = true;
-        if (s.frameTick % 26 === 0) {
-          spawnBurst("heart", 1);
-        }
-        if (now >= s.modeUntil) {
-          s.bowlFilled = false;
-          s.mode = "happy";
-          s.modeUntil = now + 900;
-        }
-      } else if (isTease && s.mode !== "play") {
-        // 逗貓模式：四足小跑追著羽毛，靠近就伸展飛撲！
-        const target = Math.max(20, Math.min(ROOM_W - SPRITE_W - 12, s.wandX - SPRITE_W / 2));
-        const dx = target - s.catX;
-        if (Math.abs(dx) > 7) {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.046);
-          s.facingLeft = dx < 0;
-          s.catX += stepDx;
-          s.walkDist += Math.abs(stepDx);
-          s.mode = "walk";
-        } else {
-          s.facingLeft = s.wandX < s.catX + SPRITE_W / 2;
-          s.mode = "play";
-          s.modeUntil = now + 900;
-          if (now - lastPounceIpcRef.current > 1800) {
-            lastPounceIpcRef.current = now;
-            void doPlay();
-          }
-        }
-      } else if (s.mode === "happy" || s.mode === "play" || s.mode === "groom") {
-        if (now >= s.modeUntil) {
-          s.mode = "idle";
-          s.modeUntil = now + 2400;
-        }
-      } else if (s.mode === "walk") {
-        const dx = s.targetX - s.catX;
-        if (Math.abs(dx) <= 1.2) {
-          s.catX = s.targetX;
-          s.mode = "idle";
-          s.modeUntil = now + 2400 + Math.random() * 2800;
-        } else {
-          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.024);
-          s.facingLeft = dx < 0;
-          s.catX += stepDx;
-          s.walkDist += Math.abs(stepDx);
-        }
-      } else if (s.mode === "sleep") {
-        if (s.frameTick % 45 === 0) {
-          s.particles.push({
-            x: s.catX + (s.facingLeft ? 12 : 34),
-            y: CAT_BASE_Y + 12,
-            vx: 0.08,
-            vy: -0.14,
-            life: 52,
-            maxLife: 52,
-            kind: "zzz",
+      const events = stepCat(s, dt, { mood: cur?.mood ?? 85, hunger: cur?.hunger ?? 80, teasing: isTease });
+      for (const ev of events) {
+        if (ev.type === "heart") spawnBurst("heart", 1);
+        else if (ev.type === "zzz") {
+          particlesRef.current.push({
+            x: s.catX + (s.facingLeft ? 12 : 34), y: CAT_BASE_Y + 12,
+            vx: 0.08, vy: -0.14, life: 52, maxLife: 52, kind: "zzz",
           });
-        }
-      } else {
-        // idle：偶爾悠閒散步或舔爪洗臉，超過 22 秒沒互動會捲成毛球打盹
-        if (now - s.lastInteract > 22000) {
-          s.mode = "sleep";
-        } else if (now >= s.modeUntil) {
-          const roll = Math.random();
-          if (roll < 0.52) {
-            s.targetX = 36 + Math.random() * 76;
-            s.mode = "walk";
-          } else if (roll < 0.8) {
-            s.mode = "groom";
-            s.modeUntil = now + 2600;
-          } else {
-            s.modeUntil = now + 2000 + Math.random() * 2000;
-          }
+        } else if (ev.type === "stroke") void doPet(s.stroke?.zone ?? "head", { quiet: true });
+        else if (ev.type === "swat") say("swat");
+        else if (ev.type === "beg") say(ev.why);
+        else if (ev.type === "pounce") {
+          if (ev.hit) void doPlay();
+          else say("miss");
+        } else if (ev.type === "eat_start") {
+          say("feed");
+          const gained = mealRef.current?.expGained ?? 0;
+          if (gained > 0) spawnBurst("text", 1, `+${gained} EXP`, "#FDE047");
+        } else if (ev.type === "eat_done") {
+          setEating(false);
+          const meal = mealRef.current;
+          mealRef.current = null;
+          if (meal && meal.leveledUp > 0) celebrateLevel(meal.cat);
         }
       }
 
-      // 更新粒子
-      for (let i = s.particles.length - 1; i >= 0; i--) {
-        const p = s.particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= 1;
-        if (p.life <= 0) s.particles.splice(i, 1);
-      }
-
-      // 決定精靈動作影格
-      let pose: CatPose = "sit1";
-      const t = s.frameTick;
-      if (s.mode === "walk" || s.mode === "go_eat") {
-        pose = WALK_CYCLE[Math.floor(s.walkDist / 4.2) % WALK_CYCLE.length];
-      } else if (s.mode === "groom") {
-        pose = Math.floor(t / 22) % 2 === 0 ? "groom1" : "groom2";
-      } else if (s.mode === "happy") {
-        pose = Math.floor(t / 14) % 2 === 0 ? "happy1" : "happy2";
-      } else if (s.mode === "eat") {
-        pose = Math.floor(t / 14) % 2 === 0 ? "eat1" : "eat2";
-      } else if (s.mode === "play") {
-        pose = Math.floor(t / 18) % 2 === 0 ? "play1" : "play2";
-      } else if (s.mode === "sleep") {
-        pose = Math.floor(t / 34) % 2 === 0 ? "sleep1" : "sleep2";
-      } else {
-        if (t % 170 >= 162) pose = "blink";
-        else pose = Math.floor(t / 28) % 2 === 0 ? "sit1" : "sit2";
+      // 粒子速度以 60fps 為基準換算，高更新率螢幕也不會變快
+      const f = dt / (1000 / 60);
+      const ps = particlesRef.current;
+      for (let i = ps.length - 1; i >= 0; i--) {
+        const p = ps[i];
+        p.x += p.vx * f;
+        p.y += p.vy * f;
+        p.life -= f;
+        if (p.life <= 0) ps.splice(i, 1);
       }
 
       const canvas = canvasRef.current;
@@ -420,9 +341,10 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
           renderCatRoom(ctx, {
             coat: cur?.coat ?? "orange",
             accessory: cur?.accessory ?? "none",
-            pose,
+            pose: catPose(s, isTease).pose,
             catX: s.catX,
             catY: CAT_BASE_Y,
+            lift: s.lift,
             facingLeft: s.facingLeft,
             teasing: isTease,
             wandX: s.wandX,
@@ -430,8 +352,8 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
             bowlFilled: s.bowlFilled,
             dark,
             hour: new Date().getHours(),
-            frameTick: t,
-            particles: s.particles,
+            frameTick: Math.floor(s.t / (1000 / 60)),
+            particles: ps,
           });
         }
       }
@@ -440,25 +362,65 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
 
     raf = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(raf);
-  }, [active, doPlay, spawnBurst]);
+  }, [active, celebrateLevel, doPet, doPlay, say, spawnBurst]);
 
-  const onStageMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!teasing) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const lx = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * ROOM_W;
-    const ly = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * ROOM_H;
-    simRef.current.wandX = Math.max(12, Math.min(ROOM_W - 12, lx));
-    simRef.current.wandY = Math.max(16, Math.min(FLOOR_Y + 12, ly));
-    simRef.current.lastInteract = performance.now();
+  /** 視窗座標換算成房間裡的像素座標 */
+  const toRoom = (e: { clientX: number; clientY: number }) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    return {
+      x: ((e.clientX - rect.left) / Math.max(rect.width, 1)) * ROOM_W,
+      y: ((e.clientY - rect.top) / Math.max(rect.height, 1)) * ROOM_H,
+    };
   };
 
-  const onStageClick = () => {
+  // 整個面板內牠都會用眼睛跟著游標
+  useEffect(() => {
+    if (!active) return;
+    const onMove = (e: PointerEvent) => {
+      const p = toRoom(e);
+      if (p) moveCursor(simRef.current, p.x, p.y);
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [active]);
+
+  const onStageDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = toRoom(e);
+    if (!p || e.button !== 0) return;
+    const s = simRef.current;
     if (teasing) {
-      lastPounceIpcRef.current = performance.now();
-      void doPlay();
-    } else {
-      void doPet();
+      moveWand(s, p.x, p.y);
+      flickWand(s);
+      return;
     }
+    const zone = hitZone(s, p.x, p.y);
+    if (!zone) {
+      pokeRoom(s, p.x, p.y);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const woke = isAsleep(s);
+    strokeStart(s, zone);
+    void doPet(zone, { woke });
+  };
+
+  const onStageMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = toRoom(e);
+    if (!p) return;
+    const s = simRef.current;
+    if (teasing) moveWand(s, p.x, p.y);
+    else strokeMove(s, p.x, p.y);
+    e.currentTarget.style.cursor = teasing ? "" : s.stroke ? "grabbing" : hitZone(s, p.x, p.y) ? "grab" : "default";
+  };
+
+  const onStageUp = () => strokeEnd(simRef.current);
+
+  /** 按鈕與鍵盤操作 */
+  const petByButton = () => {
+    const woke = isAsleep(simRef.current);
+    petOnce(simRef.current);
+    void doPet("head", { woke });
   };
 
   const saveName = async () => {
@@ -525,14 +487,16 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
           height={ROOM_H}
           role="button"
           tabIndex={0}
-          aria-label={teasing ? "揮動逗貓棒與貓咪玩耍" : "點擊貓咪摸摸頭"}
-          title={teasing ? "移動滑鼠逗貓，點擊讓貓咪撲抓" : "點擊貓咪摸摸頭互動"}
-          onMouseMove={onStageMove}
-          onClick={onStageClick}
+          aria-label={teasing ? "揮動逗貓棒與貓咪玩耍" : "撫摸貓咪"}
+                    onPointerDown={onStageDown}
+          onPointerMove={onStageMove}
+          onPointerUp={onStageUp}
+          onPointerCancel={onStageUp}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              onStageClick();
+              if (teasing) flickWand(simRef.current);
+              else petByButton();
             }
           }}
         />
@@ -580,7 +544,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
       </div>
 
       <div className="cat-actions">
-        <button type="button" className="cat-btn" onClick={() => { void doPet(); }}>
+        <button type="button" className="cat-btn" title="也可以直接在牠身上來回撫摸，頭、下巴、背和肚子反應都不同" onClick={petByButton}>
           摸摸頭
         </button>
         <button
@@ -594,8 +558,8 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
         <button
           type="button"
           className="cat-btn primary"
-          disabled={!cat || cat.cans <= 0 || busy}
-          title={cat && cat.cans > 0 ? "消耗 1 罐頭：飽食 +35、心情 +15、經驗 +40" : "目前沒有罐頭，每 30 分鐘會自動獲得 1 罐"}
+          disabled={!cat || cat.cans <= 0 || busy || eating}
+          title={eating ? "牠正在吃，等一下喔" : cat && cat.cans > 0 ? "消耗 1 罐頭：飽食 +35、心情 +15、經驗 +40" : "目前沒有罐頭，每 30 分鐘會自動獲得 1 罐"}
           onClick={() => { void doFeed(); }}
         >
           餵罐頭 ({cat?.cans ?? 0})

@@ -143,9 +143,10 @@ pub fn normalize_accessory(raw: &str, level: u32) -> String {
     }
 }
 
+/// 加減數值；`floor` 只擋住往下掉，本來就低於下限時不會反而被拉高。
 fn clamp_stat(cur: u8, delta: i32, floor: u8) -> u8 {
-    let next = (cur as i32 + delta).clamp(floor as i32, 100);
-    next as u8
+    let floor = floor.min(cur) as i32;
+    (cur as i32 + delta).clamp(floor, 100) as u8
 }
 
 /// 增加經驗值並自動處理連續升級，回傳此次升了幾級。
@@ -326,6 +327,19 @@ mod tests {
         assert_eq!(o3.exp_gained, PLAY_EXP);
         assert_eq!(cat.hunger, 15); // 飽食度下限保護
         assert_eq!(cat.total_plays, 1);
+    }
+
+    #[test]
+    fn uptime_decay_never_raises_low_stats() {
+        let mut cat = CatRecord { mood: 20, hunger: 15, ..Default::default() };
+        advance_uptime(&mut cat, REWARD_INTERVAL_SECS);
+        assert_eq!(cat.hunger, 15);
+        assert_eq!(cat.mood, 20);
+
+        let mut full = CatRecord { mood: 41, hunger: 27, ..Default::default() };
+        advance_uptime(&mut full, REWARD_INTERVAL_SECS);
+        assert_eq!(full.hunger, 25);
+        assert_eq!(full.mood, 40);
     }
 
     #[test]

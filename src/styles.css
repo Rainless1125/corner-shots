@@ -1100,7 +1100,7 @@ header .tabs button { flex: 1; }
 .cat-canvas {
   display: block; width: 100%; height: 186px;
   image-rendering: pixelated; image-rendering: crisp-edges;
-  cursor: pointer; user-select: none;
+  cursor: default; user-select: none; touch-action: none;
 }
 .cat-stage-wrap.is-teasing .cat-canvas { cursor: crosshair; }
 
