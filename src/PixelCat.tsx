@@ -9,6 +9,7 @@ import {
   ROOM_W,
   SPRITE_H,
   SPRITE_W,
+  WALK_CYCLE,
   catTitle,
   formatCompanionTime,
   formatCountdown,
@@ -88,6 +89,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     catX: 60,
     targetX: 60,
     facingLeft: true,
+    walkDist: 0,
     wandX: 92,
     wandY: 36,
     bowlFilled: false,
@@ -280,7 +282,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
       const cur = catRef.current;
       const isTease = teasingRef.current;
 
-      // 更新行為狀態機
+      // 更新行為狀態機（移動距離同步 6 格落地步態，每移動 2px 換一格，杜絕腳步打滑）
       if (s.mode === "go_eat") {
         const dx = BOWL_EAT_X - s.catX;
         if (Math.abs(dx) <= 1.2) {
@@ -289,8 +291,10 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.mode = "eat";
           s.modeUntil = now + 2600;
         } else {
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.034);
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.052);
+          s.catX += stepDx;
+          s.walkDist += Math.abs(stepDx);
         }
       } else if (s.mode === "eat") {
         s.facingLeft = true;
@@ -303,12 +307,14 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.modeUntil = now + 900;
         }
       } else if (isTease && s.mode !== "play") {
-        // 逗貓模式：四足追著羽毛左右跑，靠近就伏低飛撲！
+        // 逗貓模式：四足小跑追著羽毛，靠近就伏低飛撲！
         const target = Math.max(16, Math.min(ROOM_W - SPRITE_W - 10, s.wandX - SPRITE_W / 2));
         const dx = target - s.catX;
         if (Math.abs(dx) > 5) {
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.036);
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.056);
+          s.catX += stepDx;
+          s.walkDist += Math.abs(stepDx);
           s.mode = "walk";
         } else {
           s.facingLeft = s.wandX < s.catX + SPRITE_W / 2;
@@ -331,8 +337,10 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.mode = "idle";
           s.modeUntil = now + 2400 + Math.random() * 2800;
         } else {
+          const stepDx = Math.sign(dx) * Math.min(Math.abs(dx), dt * 0.019);
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.028);
+          s.catX += stepDx;
+          s.walkDist += Math.abs(stepDx);
         }
       } else if (s.mode === "sleep") {
         if (s.frameTick % 45 === 0) {
@@ -369,12 +377,11 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
         if (p.life <= 0) s.particles.splice(i, 1);
       }
 
-      // 決定精靈動作影格（走路使用 4 格對角四足步態）
+      // 決定精靈動作影格（走路以實際移動距離驅動 6 格落地步態）
       let pose: CatPose = "sit1";
       const t = s.frameTick;
       if (s.mode === "walk" || s.mode === "go_eat") {
-        const walkFrames: readonly CatPose[] = ["walk1", "walk2", "walk3", "walk4"];
-        pose = walkFrames[Math.floor(t / 7) % 4];
+        pose = WALK_CYCLE[Math.floor(s.walkDist / 2) % WALK_CYCLE.length];
       } else if (s.mode === "happy") {
         pose = Math.floor(t / 11) % 2 === 0 ? "happy1" : "happy2";
       } else if (s.mode === "eat") {

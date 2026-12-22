@@ -6,6 +6,7 @@ import {
   COAT_PALETTES,
   SPRITE_H,
   SPRITE_W,
+  WALK_CYCLE,
   catTitle,
   formatCompanionTime,
   formatCountdown,
@@ -19,7 +20,7 @@ const VALID_CHARS = new Set([".", "o", "b", "s", "l", "p", "q", "k", "e", "w"]);
 describe("pixelCat", () => {
   it("keeps every 4-legged pixel sprite pose at exact 26x20 dimensions with valid palette codes", () => {
     const poses = Object.entries(CAT_SPRITES);
-    assert.ok(poses.length >= 15);
+    assert.ok(poses.length >= 17);
     for (const [pose, rows] of poses) {
       assert.equal(rows.length, SPRITE_H, `${pose} height must be ${SPRITE_H}`);
       for (let r = 0; r < rows.length; r++) {
@@ -28,6 +29,13 @@ describe("pixelCat", () => {
           assert.ok(VALID_CHARS.has(ch), `${pose} row ${r} has invalid pixel code "${ch}"`);
         }
       }
+    }
+    assert.equal(WALK_CYCLE.length, 6);
+    for (const pose of WALK_CYCLE) {
+      assert.ok(
+        CAT_SPRITES[pose][18].includes("o"),
+        `${pose} must keep weight-bearing paws grounded on floor row 18`,
+      );
     }
   });
 
