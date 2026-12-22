@@ -106,8 +106,11 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
   activeRef.current = active;
   onInputFocusRef.current = onInputFocus;
 
-  const simRef = useRef(createCatSim());
-  const animRef = useRef(createCatAnim(simRef.current));
+  // 用 useState 的初始函式建立，重新渲染時才不會每次都白白配置一份緩衝區
+  const [sim] = useState(createCatSim);
+  const [anim] = useState(() => createCatAnim(sim));
+  const simRef = useRef(sim);
+  const animRef = useRef(anim);
   const particlesRef = useRef<PixelParticle[]>([]);
 
   const say = useCallback((kind: DialogueKind, customText?: string) => {
@@ -289,9 +292,15 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
     let lastTs = performance.now();
 
     const step = (now: number) => {
-      const dt = Math.min(50, Math.max(0, now - lastTs));
-      lastTs = now;
       const s = simRef.current;
+      // 高更新率螢幕最多畫 60fps；睡著且沒人逗牠時降到約 20fps，省電也省 CPU
+      const resting = isAsleep(s) && !teasingRef.current && (!s.cursor || s.t - s.cursor.at > 1_500);
+      if (now - lastTs < (resting ? 45 : 14)) {
+        raf = window.requestAnimationFrame(step);
+        return;
+      }
+      const dt = Math.min(50, now - lastTs);
+      lastTs = now;
       const cur = catRef.current;
       const isTease = teasingRef.current;
 
@@ -337,8 +346,8 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
         const ctx = canvas.getContext("2d");
         if (ctx) {
           const dark = document.documentElement.dataset.theme !== "light";
-          // 以實體像素的整數倍作畫，任何縮放比例下像素大小都一致
-          const k = Math.max(2, Math.ceil((canvas.clientWidth * window.devicePixelRatio) / ROOM_W - 0.05));
+          // 以實體像素的整數倍作畫；取偶數倍，貓的半格像素才會大小一致。上限 4 倍避免高縮放時畫布過大
+          const k = Math.min(4, 2 * Math.max(1, Math.ceil((canvas.clientWidth * window.devicePixelRatio) / ROOM_W / 2 - 0.05)));
           if (canvas.width !== ROOM_W * k) {
             canvas.width = ROOM_W * k;
             canvas.height = ROOM_H * k;

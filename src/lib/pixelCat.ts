@@ -4,7 +4,7 @@
  * 全部以 Canvas 2D 像素方格繪製（零外部圖片與網路資源），邏輯畫布 192×96。
  */
 
-import { GRID_H, GRID_W, ORIGIN_X, ORIGIN_Y, catColorTable, type AccessoryId, type CatGrid, type CoatId } from "./catRig.ts";
+import { GRID_H, GRID_W, ORIGIN_X, ORIGIN_Y, SCALE, catColorTable, type AccessoryId, type CatGrid, type CoatId } from "./catRig.ts";
 import { FLOOR_Y, ROOM_H, ROOM_W } from "./room.ts";
 
 export { FLOOR_Y, ROOM_H, ROOM_W, type AccessoryId, type CoatId };
@@ -26,7 +26,7 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
   {
     id: "orange",
     label: "橘貓",
-    swatch: "#F3B364",
+    swatch: "#F2A23F",
   },
   {
     id: "calico",
@@ -233,35 +233,48 @@ export interface RoomRenderState {
   particles: readonly PixelParticle[];
 }
 
-let sheet: HTMLCanvasElement | null = null;
-const tables = new Map<CoatId, Uint32Array>();
+interface CatSheet {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  img: ImageData;
+  px: Uint32Array;
+}
+let sheet: CatSheet | null = null;
+const colorTable = new Uint32Array(64);
+let colorCoat: CoatId | null = null;
 
 function rgbaTable(coat: CoatId): Uint32Array {
-  let t = tables.get(coat);
-  if (!t) {
-    t = new Uint32Array(64);
+  if (colorCoat !== coat) {
+    colorCoat = coat;
+    colorTable.fill(0);
     catColorTable(coat).forEach((hex, i) => {
       if (!hex) return;
       const n = parseInt(hex.slice(1), 16);
-      t![i] = (0xff000000 | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0;
+      colorTable[i] = (0xff000000 | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0;
     });
-    tables.set(coat, t);
   }
-  return t;
+  return colorTable;
 }
 
-/** 貓先畫到自己的小畫布，再以實體像素為單位貼上，移動才會平滑 */
+function catSheet(): CatSheet | null {
+  if (sheet) return sheet;
+  const canvas = Object.assign(document.createElement("canvas"), { width: GRID_W, height: GRID_H });
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const img = ctx.createImageData(GRID_W, GRID_H);
+  sheet = { canvas, ctx, img, px: new Uint32Array(img.data.buffer) };
+  return sheet;
+}
+
+/** 貓先畫到自己的小畫布（整個程式只有一張，重複使用），再以實體像素為單位貼上，移動才會平滑 */
 function drawCat(ctx: CanvasRenderingContext2D, st: RoomRenderState) {
-  sheet ??= Object.assign(document.createElement("canvas"), { width: GRID_W, height: GRID_H });
-  const c = sheet.getContext("2d");
-  if (!c) return;
-  const img = c.createImageData(GRID_W, GRID_H);
-  const px = new Uint32Array(img.data.buffer);
-  const table = rgbaTable(st.coat);
-  for (let i = 0; i < px.length; i++) px[i] = table[st.grid.mat[i]];
-  c.putImageData(img, 0, 0);
+  const s = catSheet();
+  if (!s) return;
+  const table = rgbaTable(st.coat), mat = st.grid.mat;
+  for (let i = 0; i < mat.length; i++) s.px[i] = table[mat[i]];
+  s.ctx.putImageData(s.img, 0, 0);
   const k = ctx.getTransform().a || 1;
-  ctx.drawImage(sheet, Math.round((st.catX - ORIGIN_X) * k) / k, st.groundY - ORIGIN_Y);
+  ctx.drawImage(s.canvas, Math.round((st.catX - ORIGIN_X / SCALE) * k) / k, st.groundY - ORIGIN_Y / SCALE, GRID_W / SCALE, GRID_H / SCALE);
 }
 
 function drawMiniHeart(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {

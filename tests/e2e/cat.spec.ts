@@ -196,4 +196,30 @@ test.describe("工具分頁：療癒貓咪（像素風）", () => {
     await expect(input).toBeFocused();
     expect((await app.calls(/set_popup_focusable/)).at(-1)).toContain("true");
   });
+
+  test("視窗隱藏或切到別的分頁時動畫完全停止,回來才繼續", async ({ app, page }) => {
+    await page.addInitScript(() => {
+      const w = window as any;
+      w.__draws = 0;
+      const put = CanvasRenderingContext2D.prototype.putImageData;
+      CanvasRenderingContext2D.prototype.putImageData = function (...a: any[]) { w.__draws++; return (put as any).apply(this, a); };
+    });
+    await app.open({ tab: "tools" });
+    await app.show("button");
+    await page.getByRole("tab", { name: "療癒貓咪" }).click();
+    const drawn = async () => {
+      const a = await page.evaluate(() => (window as any).__draws);
+      await page.waitForTimeout(400);
+      return (await page.evaluate(() => (window as any).__draws)) - a;
+    };
+    await expect.poll(drawn).toBeGreaterThan(2);
+    await app.emit("popup-hiding");
+    await page.waitForTimeout(100);
+    expect(await drawn()).toBe(0);
+    await app.show("button");
+    await expect.poll(drawn).toBeGreaterThan(2);
+    await page.getByRole("tab", { name: "便條" }).click();
+    await page.waitForTimeout(100);
+    expect(await drawn()).toBe(0);
+  });
 });

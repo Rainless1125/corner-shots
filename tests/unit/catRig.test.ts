@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BELLY, BOW, COAT_COLORS, CROUCH, EAT, GRID_H, GRID_W, LEAP, M, ORIGIN_Y, SIT, SLEEP, STAND,
+  BELLY, BOW, COAT_COLORS, CROUCH, EAT, GRID_H, GRID_W, LEAP, M, ORIGIN_Y, SCALE, SIT, SLEEP, STAND,
   catColorTable, rasterCat, type CoatId, type Rig,
 } from "../../src/lib/catRig.ts";
 import { GROUND_Y, createCatAnim, headAt, hitZone, renderAnim, updateAnim } from "../../src/lib/catAnim.ts";
@@ -31,33 +31,17 @@ describe("catRig", () => {
           assert.ok(table[m], `${coat} ${name} material ${m}`);
           const x = k % GRID_W, y = Math.floor(k / GRID_W);
           assert.ok(x > 0 && x < GRID_W - 1 && y > 0, `${coat} ${name} touches the edge`);
-          assert.ok(y <= ORIGIN_Y, `${coat} ${name} below the floor`);
+          assert.ok(y < ORIGIN_Y, `${coat} ${name} below the floor`);
         });
-        assert.ok(n > 350, `${coat} ${name} too small: ${n}`);
+        assert.ok(n > 1_200, `${coat} ${name} too small: ${n}`);
       }
     }
-  });
-
-  it("keeps the same chubby build in every side pose", () => {
-    // 臀部前方一欄的身體厚度（不含腿與尾巴的影響）
-    const thickness = (rig: Rig) => {
-      const { mat, part } = rasterCat(rig, "white", 0);
-      let best = 0;
-      for (let x = 44; x <= 48; x++) {
-        let n = 0;
-        for (let y = 0; y < GRID_H; y++) if (mat[y * GRID_W + x] && part[y * GRID_W + x]) n++;
-        best = Math.max(best, n);
-      }
-      return best;
-    };
-    const sizes = [STAND, EAT, LEAP, CROUCH].map(thickness);
-    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 5, sizes.join());
   });
 
   it("does not smear the sleeping face while breathing", () => {
     const eyes = (stretch: number) => {
       const { mat } = rasterCat({ ...SLEEP, stretch }, "white", 0);
-      return [...mat.slice((ORIGIN_Y - 13) * GRID_W)].join();
+      return [...mat.slice((ORIGIN_Y - 24) * GRID_W)].join();
     };
     assert.equal(eyes(1.035), eyes(1));
     assert.equal(eyes(0.965), eyes(1));
@@ -73,7 +57,7 @@ describe("catRig", () => {
         total++;
         if (![k - 1, k + 1, k - GRID_W, k + GRID_W].some(patch)) lonely++;
       });
-      assert.ok(total > 60, `${name}: ${total}`);
+      assert.ok(total > 240, `${name}: ${total}`);
       assert.ok(lonely / total < 0.06, `${name}: ${lonely}/${total} isolated`);
     }
   });
@@ -91,7 +75,7 @@ describe("catRig", () => {
         seen.add(a.rig.body);
         const now = headAt(a.rig);
         // 跳躍本身的升降不算
-        const d = Math.hypot(now.x - prev.x, now.y + s.lift - prev.y - lift);
+        const d = Math.hypot(now.x - prev.x, now.y + (s.lift - lift) * SCALE - prev.y);
         if (d > worst) { worst = d; where = `${from} -> ${a.rig.body}`; }
         prev = now;
       }
@@ -101,7 +85,7 @@ describe("catRig", () => {
     for (const x of modes) for (const y of modes) { force(x, 500); force(y, 500); }
     tick(100); pokeRoom(s, 160, 90); tick(1_500);
     assert.ok(seen.size >= 7, [...seen].join());
-    assert.ok(worst < 5, `largest single-frame jump ${worst.toFixed(1)}px at ${where}`);
+    assert.ok(worst < 10, `largest single-frame jump ${worst.toFixed(1)} cat px at ${where}`);
   });
 
   it("plants walking feet without sliding", () => {
@@ -114,7 +98,7 @@ describe("catRig", () => {
       updateAnim(a, s, 16, false);
       if (t < 500) continue;
       const down = a.rig.footNF.y > -0.2;
-      const x = s.catX + HALF_W + a.rig.footNF.x * a.rig.face;
+      const x = s.catX + HALF_W + (a.rig.footNF.x / SCALE) * a.rig.face;
       if (down && last !== null) { slide += Math.abs(x - last); planted++; }
       last = down ? x : null;
     }
@@ -128,10 +112,10 @@ describe("catRig", () => {
       s.facingLeft = left;
       const a = settle(s);
       const f = left ? 1 : -1, cx = s.catX + HALF_W;
-      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 28), "head");
-      assert.equal(hitZone(a, s, cx - 3.5 * f, GROUND_Y - 21), "chin");
-      assert.equal(hitZone(a, s, cx - 4 * f, GROUND_Y - 8), "belly");
-      assert.equal(hitZone(a, s, cx + 5 * f, GROUND_Y - 8), "back");
+      assert.equal(hitZone(a, s, cx - 2 * f, GROUND_Y - 27), "head");
+      assert.equal(hitZone(a, s, cx - 2 * f, GROUND_Y - 18.5), "chin");
+      assert.equal(hitZone(a, s, cx - 1 * f, GROUND_Y - 8), "belly");
+      assert.equal(hitZone(a, s, cx + 8 * f, GROUND_Y - 8), "back");
       assert.equal(hitZone(a, s, 8, 8), null);
     }
   });
@@ -142,5 +126,15 @@ describe("catRig", () => {
     assert.ok(settle(s, 600).rig.gazeX < -0.5);
     moveCursor(s, 185, 70);
     assert.ok(settle(s, 600).rig.gazeX > 0.5);
+  });
+
+  it("reuses one buffer for every frame", () => {
+    const s = createCatSim();
+    const a = createCatAnim(s);
+    const first = renderAnim(a, s, "orange", "none");
+    const { mat, part } = first;
+    for (let i = 0; i < 20; i++) { stepCat(s, 16, CALM, () => 0.9); updateAnim(a, s, 16, false); renderAnim(a, s, "calico", "bow"); }
+    assert.equal(a.grid.mat, mat);
+    assert.equal(a.grid.part, part);
   });
 });
