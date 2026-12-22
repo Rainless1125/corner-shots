@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { PixelCat } from "./PixelCat";
 import { evaluate, MAX_EXPR_LEN } from "./lib/calc";
 import {
   analyzeSlideContrast,
@@ -64,17 +65,18 @@ const memory = {
   lastPickedId: 0,
 };
 
-export type Tool = "calc" | "color" | "ocr";
+export type Tool = "calc" | "color" | "ocr" | "cat";
 const TOOLS: { id: Tool; label: string }[] = [
   { id: "calc", label: "計算機" },
   { id: "color", label: "螢幕取色" },
   { id: "ocr", label: "螢幕取字" },
+  { id: "cat", label: "療癒貓咪" },
 ];
 const TOOL_KEY = "corner-shots.tool";
 export const loadTool = (): Tool => {
   try {
     const v = localStorage.getItem(TOOL_KEY);
-    return v === "color" || v === "ocr" ? v : "calc";
+    return v === "color" || v === "ocr" || v === "cat" ? v : "calc";
   } catch { return "calc"; }
 };
 export const saveTool = (t: Tool) => {
@@ -99,7 +101,7 @@ interface Props {
   onInputFocus: (on: boolean) => void;
 }
 
-/** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色、螢幕取字,之後的小工具也放這裡) */
+/** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色、螢幕取字、療癒貓咪) */
 export function ToolsView({
   tool, onSelectTool, colors, onClearColors, palettes, ocrs, onClearOcrs, busy, onPickColor, onPickOcr, onToast, onInputFocus,
 }: Props) {
@@ -124,8 +126,10 @@ export function ToolsView({
           onToast={onToast}
           onInputFocus={onInputFocus}
         />
-      ) : (
+      ) : tool === "ocr" ? (
         <ScreenOcr items={ocrs} onClear={onClearOcrs} busy={busy} onPick={onPickOcr} onToast={onToast} />
+      ) : (
+        <PixelCat onToast={onToast} onInputFocus={onInputFocus} />
       )}
     </div>
   );

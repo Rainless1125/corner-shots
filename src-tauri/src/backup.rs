@@ -12,6 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::cat::{self, SharedCat};
+use crate::catlogic::CatRecord;
 use crate::clipboard::{PinRecord, SharedClips};
 use crate::hot_corner::SharedConfig;
 use crate::hotkey::{self, HotkeyState};
@@ -46,6 +48,8 @@ pub(crate) struct BackupBundle {
     pub(crate) notes: Vec<NoteRecord>,
     #[serde(default)]
     pub(crate) palettes: Vec<PaletteRecord>,
+    #[serde(default)]
+    pub(crate) cat: Option<CatRecord>,
 }
 
 /// 匯出或匯入成功後回傳給前端顯示的摘要資訊
@@ -137,6 +141,7 @@ pub fn export_backup(
     shortcuts: State<'_, SharedShortcuts>,
     notes: State<'_, SharedNotes>,
     palettes: State<'_, SharedPalettes>,
+    cat_store: State<'_, SharedCat>,
     path: String,
 ) -> Result<BackupSummary, String> {
     let dest = normalize_backup_path(&path)?;
@@ -157,6 +162,7 @@ pub fn export_backup(
         shortcuts: shortcuts.export_records(),
         notes: notes.export_records(),
         palettes: palettes.export_records(),
+        cat: Some(cat_store.export_record()),
     };
     let summary = BackupSummary {
         pins: bundle.pins.len(),
@@ -182,6 +188,7 @@ pub fn import_backup(
     shortcuts: State<'_, SharedShortcuts>,
     notes: State<'_, SharedNotes>,
     palettes: State<'_, SharedPalettes>,
+    cat_store: State<'_, SharedCat>,
     path: String,
 ) -> Result<BackupSummary, String> {
     let trimmed = path.trim();
@@ -219,6 +226,10 @@ pub fn import_backup(
     let shortcuts_count = shortcuts.replace_all(bundle.shortcuts)?;
     let notes_count = notes.replace_all(bundle.notes)?;
     let palettes_count = palettes.replace_all(bundle.palettes)?;
+    if let Some(cat_rec) = bundle.cat {
+        cat_store.replace_record(cat_rec)?;
+        let _ = app.emit(cat::EVENT_CHANGED, cat_store.view());
+    }
 
     let _ = app.emit(settings::EVENT_SETTINGS_CHANGED, ());
     let _ = app.emit(crate::clipboard::EVENT_CHANGED, ());
@@ -258,6 +269,7 @@ mod tests {
                 name: "公司品牌色".into(),
                 colors: vec![SwatchRecord { hex: "#1D4ED8".into(), name: "主藍".into() }],
             }],
+            cat: Some(CatRecord::default()),
         }
     }
 

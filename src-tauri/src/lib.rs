@@ -2,6 +2,8 @@ mod geometry;
 mod actions;
 mod autostart;
 mod backup;
+mod cat;
+mod catlogic;
 mod clipboard;
 mod cliplogic;
 mod debuglog;
@@ -56,6 +58,7 @@ pub fn run() {
     let shortcut_store = shortcuts::ShortcutStore::load();
     let note_store = notes::NoteStore::load();
     let palette_store = palettes::PaletteStore::load();
+    let cat_store = cat::CatStore::load();
     let editor_state = editor::EditorState::new();
     let pin_store = pin::PinStore::new();
 
@@ -75,6 +78,7 @@ pub fn run() {
         .manage(shortcut_store)
         .manage(note_store)
         .manage(palette_store)
+        .manage(cat_store.clone())
         .manage(editor_state)
         .manage(pin_store)
         .invoke_handler(tauri::generate_handler![
@@ -115,6 +119,12 @@ pub fn run() {
             pin::open_pin_in_editor,
             pin::close_pin_window,
             pin::close_all_pin_windows,
+            cat::get_cat,
+            cat::pet_cat,
+            cat::play_cat,
+            cat::feed_cat,
+            cat::update_cat_profile,
+            cat::reload_cat,
             palettes::list_palettes,
             palettes::create_palette,
             palettes::rename_palette,
@@ -166,6 +176,7 @@ pub fn run() {
             hotkey::init(app.handle());
             library::spawn_watcher(app.handle().clone(), library.clone());
             clipboard::spawn_watcher(app.handle().clone(), clips.clone());
+            cat::spawn_ticker(app.handle().clone(), cat_store.clone());
             hot_corner::spawn(app.handle().clone(), config.clone(), popup.clone());
             Ok(())
         })

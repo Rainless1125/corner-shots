@@ -38,9 +38,43 @@ export interface MockData {
   editorImage?: { rev: number; name: string; width: number; height: number } | null;
   /** 模擬螢幕釘選浮窗載入的圖片資訊 */
   pinImage?: { id: number; name: string; width: number; height: number; baseWidth: number; baseHeight: number; initialZoom: number } | null;
+  /** 模擬療癒像素貓咪的初始資料 */
+  cat?: Partial<{
+    name: string;
+    coat: string;
+    accessory: string;
+    level: number;
+    exp: number;
+    cans: number;
+    mood: number;
+    hunger: number;
+    totalMinutes: number;
+    progressSeconds: number;
+    totalPets: number;
+    totalFeeds: number;
+    totalPlays: number;
+    adoptedAt: number;
+  }>;
   /** 指令名稱 → 讓該指令失敗並回傳的錯誤訊息 */
   fail?: Record<string, string>;
 }
+
+const DEFAULT_CAT = {
+  name: "橘子",
+  coat: "orange",
+  accessory: "none",
+  level: 1,
+  exp: 0,
+  cans: 3,
+  mood: 85,
+  hunger: 80,
+  totalMinutes: 0,
+  progressSeconds: 0,
+  totalPets: 0,
+  totalFeeds: 0,
+  totalPlays: 0,
+  adoptedAt: 1700000000000,
+};
 
 const DEFAULT_PIN_VARS = {
   myName: "", myPhone: "", myEmail: "", myAddress: "",
@@ -63,13 +97,14 @@ const DEFAULT_SETTINGS = {
 
 /** 在頁面載入前注入的模擬後端(在瀏覽器內執行,不能引用外部變數) */
 function installMock(
-  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "editorImage" | "pinImage" | "pinVars">> & {
+  data: Required<Omit<MockData, "tab" | "fail" | "dialogResult" | "saveDialogResult" | "importResult" | "editorImage" | "pinImage" | "pinVars" | "cat">> & {
     tab: string;
     dialogResult: string | null;
     saveDialogResult: string | null;
     importResult: MockData["importResult"] | null;
     editorImage: MockData["editorImage"] | null;
     pinImage: MockData["pinImage"] | null;
+    cat: typeof DEFAULT_CAT;
     fail: Record<string, string>;
     pinVars: typeof DEFAULT_PIN_VARS;
   },
@@ -94,6 +129,21 @@ function installMock(
   const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
   const reorder = <T extends { id: number }>(list: T[], ids: number[]) =>
     ids.map((id) => list.find((x) => x.id === id)).filter((x): x is T => !!x).concat(list.filter((x) => !ids.includes(x.id)));
+  const expToNext = (lv: number) => 60 + (Math.max(1, lv) - 1) * 35;
+  const catView = () => {
+    const c = st.cat;
+    return copy({ ...c, expToNext: expToNext(c.level), nextRewardSecs: 1800 - (c.progressSeconds % 1800) });
+  };
+  const grantCatExp = (gain: number) => {
+    st.cat.exp += gain;
+    let leveledUp = 0;
+    while (st.cat.exp >= expToNext(st.cat.level)) {
+      st.cat.exp -= expToNext(st.cat.level);
+      st.cat.level += 1;
+      leveledUp += 1;
+    }
+    return leveledUp;
+  };
 
   w.__mock = { calls, emit, state: st };
   w.__TAURI_INTERNALS__ = {
@@ -161,6 +211,41 @@ function installMock(
         case "close_pin_window":
         case "close_all_pin_windows":
           return;
+        case "get_cat":
+        case "reload_cat":
+          return catView();
+        case "pet_cat": {
+          st.cat.totalPets += 1;
+          st.cat.mood = Math.min(100, st.cat.mood + 8);
+          const leveledUp = grantCatExp(5);
+          return { cat: catView(), expGained: 5, leveledUp };
+        }
+        case "play_cat": {
+          st.cat.totalPlays += 1;
+          st.cat.mood = Math.min(100, st.cat.mood + 16);
+          st.cat.hunger = Math.max(15, st.cat.hunger - 4);
+          const leveledUp = grantCatExp(12);
+          return { cat: catView(), expGained: 12, leveledUp };
+        }
+        case "feed_cat": {
+          if (st.cat.cans <= 0) throw "目前沒有罐頭了，開著程式每 30 分鐘會自動補 1 罐喔！";
+          st.cat.cans -= 1;
+          st.cat.totalFeeds += 1;
+          st.cat.hunger = Math.min(100, st.cat.hunger + 35);
+          st.cat.mood = Math.min(100, st.cat.mood + 15);
+          const leveledUp = grantCatExp(40);
+          return { cat: catView(), expGained: 40, leveledUp };
+        }
+        case "update_cat_profile": {
+          if (typeof args.name === "string") {
+            const trimmed = args.name.trim();
+            if (!trimmed) throw "請幫貓咪取個名字";
+            st.cat.name = trimmed.slice(0, 16);
+          }
+          if (typeof args.coat === "string") st.cat.coat = args.coat;
+          if (typeof args.accessory === "string") st.cat.accessory = args.accessory;
+          return catView();
+        }
         case "save_clip_image_to_screenshots": return "clip_20261213_120000.png";
         case "save_clip_image_as": {
           const p = String(args.path ?? "");
@@ -356,6 +441,7 @@ export class App {
       importResult: data.importResult ?? null,
       editorImage: data.editorImage ?? null,
       pinImage: data.pinImage ?? null,
+      cat: { ...DEFAULT_CAT, ...(data.cat ?? {}) },
       fail: data.fail ?? {},
     };
     await this.page.addInitScript(installMock, full);
