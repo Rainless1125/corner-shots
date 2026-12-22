@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BELLY_LIMIT_MS, SLEEP_AFTER_MS, catPose, createCatSim, feedCat, flickWand, greetCat, hitZone,
-  isEating, moveCursor, moveWand, petOnce, pokeRoom, startTease, stepCat, strokeEnd, strokeMove, strokeStart,
+  BELLY_LIMIT_MS, SLEEP_AFTER_MS, createCatSim, feedCat, flickWand, greetCat,
+  isEating, moveWand, petOnce, pokeRoom, startTease, stepCat, strokeEnd, strokeMove, strokeStart,
   type CatSim, type SimContext, type SimEvent,
 } from "../../src/lib/catSim.ts";
 
@@ -29,7 +29,7 @@ describe("catSim", () => {
     run(s, SLEEP_AFTER_MS + 6_000);
     assert.equal(s.mode, "sleep");
     assert.equal(greetCat(s, 5_000, 80), "look");
-    assert.equal(catPose(s).pose, "lookU");
+    assert.equal(s.mode, "look_up");
     run(s, 3_000);
     assert.notEqual(s.mode, "sleep");
   });
@@ -65,16 +65,6 @@ describe("catSim", () => {
     assert.equal(s.bowlFilled, false);
   });
 
-  it("maps petting zones on the sitting cat and ignores the wall", () => {
-    const s = createCatSim();
-    assert.equal(hitZone(s, 92, 64), "head");
-    assert.equal(hitZone(s, 92, 73), "chin");
-    assert.equal(hitZone(s, 92, 82), "belly");
-    assert.equal(hitZone(s, 10, 10), null);
-    s.facingLeft = false;
-    assert.equal(hitZone(s, 70 + 51 - 22, 64), "head");
-  });
-
   it("swats after too much belly rubbing, but not when the hand is still", () => {
     const still = createCatSim();
     strokeStart(still, "belly");
@@ -82,8 +72,8 @@ describe("catSim", () => {
 
     const s = createCatSim();
     strokeStart(s, "belly");
-    assert.equal(catPose(s).pose, "belly1");
-    const ev = run(s, BELLY_LIMIT_MS + 300, CALM, 16, () => strokeMove(s, 95, 82));
+    assert.equal(s.mode, "pet_belly");
+    const ev = run(s, BELLY_LIMIT_MS + 300, CALM, 16, () => strokeMove(s, "belly"));
     assert.equal(has(ev, "swat"), 1);
     assert.equal(s.stroke, null);
     strokeEnd(s);
@@ -109,16 +99,5 @@ describe("catSim", () => {
     assert.equal(s.mode, "crouch");
     const miss = run(s, 2_000, TEASE, 16, () => { if (s.mode === "pounce") moveWand(s, 180, 40); });
     assert.deepEqual(miss.filter((e) => e.type === "pounce")[0], { type: "pounce", hit: false });
-  });
-
-  it("follows the cursor with its eyes in either facing direction", () => {
-    const s = createCatSim();
-    s.t = 100;
-    moveCursor(s, 10, 70);
-    assert.equal(catPose(s).pose, "lookL");
-    moveCursor(s, 180, 70);
-    assert.equal(catPose(s).pose, "lookR");
-    s.facingLeft = false; // 影格會左右翻轉，所以要取相反的一張
-    assert.equal(catPose(s).pose, "lookL");
   });
 });

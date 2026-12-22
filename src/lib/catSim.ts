@@ -5,15 +5,7 @@
  *   所以重新打開不會因為離開太久就立刻睡著。
  * - stepCat 只回報發生了什麼事 (SimEvent)，台詞、經驗值與粒子由畫面元件處理。
  */
-import {
-  CAT_SPRITES,
-  FLOOR_Y,
-  ROOM_W,
-  SPRITE_H,
-  SPRITE_W,
-  WALK_CYCLE,
-  type CatPose,
-} from "./pixelCat.ts";
+import { FLOOR_Y, ROOM_W } from "./room.ts";
 
 export type PetZone = "head" | "chin" | "back" | "belly";
 
@@ -91,8 +83,9 @@ export interface CatSim {
   heartAt: number;
 }
 
-export const CAT_BASE_Y = FLOOR_Y - 6;
-export const BOWL_EAT_X = 28;
+/** catX 到貓身體中央的距離 */
+export const HALF_W = 26;
+export const BOWL_EAT_X = 14;
 export const HUNGRY_AT = 35;
 export const LONELY_AT = 30;
 export const HAPPY_AT = 80;
@@ -101,8 +94,8 @@ export const SLEEP_AFTER_MS = 22_000;
 export const BELLY_LIMIT_MS = 2_200;
 
 const HOME_X = 70;
-const MIN_X = 12;
-const MAX_X = ROOM_W - SPRITE_W - 8;
+const MIN_X = 4;
+const MAX_X = ROOM_W - HALF_W * 2 - 4;
 const STROKE_TICK_MS = 2_500;
 const POUNCE_MS = 420;
 const POUNCE_REACH = 46;
@@ -119,7 +112,7 @@ const ZONE_MODE: Record<PetZone, SimMode> = {
 };
 
 const clampX = (x: number) => Math.max(MIN_X, Math.min(MAX_X, x));
-const center = (s: CatSim) => s.catX + SPRITE_W / 2;
+const center = (s: CatSim) => s.catX + HALF_W;
 
 export function createCatSim(): CatSim {
   return {
@@ -189,9 +182,9 @@ export function greetCat(s: CatSim, awayMs: number | null, hunger: number): Gree
   s.cursor = null;
   if (isEating(s)) return "none";
   if (hunger <= HUNGRY_AT) {
-    s.catX = clampX(BOWL_EAT_X + 26);
+    s.catX = clampX(BOWL_EAT_X + 44);
     s.facingLeft = true;
-    walkTo(s, BOWL_EAT_X + 6, SPEED_TROT, [{ mode: "beg", ms: 5_000 }]);
+    walkTo(s, BOWL_EAT_X + 14, SPEED_TROT, [{ mode: "beg", ms: 5_000 }]);
     return "hungry";
   }
   if (awayMs !== null && awayMs < 60_000) {
@@ -207,7 +200,7 @@ export function greetCat(s: CatSim, awayMs: number | null, hunger: number): Gree
     ]);
     return "wake";
   }
-  s.catX = s.catX < ROOM_W / 2 - SPRITE_W / 2 ? MAX_X : MIN_X + 8;
+  s.catX = s.catX < ROOM_W / 2 - HALF_W ? MAX_X - 8 : MIN_X + 12;
   walkTo(s, HOME_X, SPEED_RUN, [{ mode: "happy", ms: 1_500 }, { mode: "look_up", ms: 1_000 }]);
   return "run";
 }
@@ -257,43 +250,13 @@ export function startTease(s: CatSim) {
 export function pokeRoom(s: CatSim, x: number, y: number) {
   s.lastInteract = s.t;
   if (isEating(s) || s.mode === "pounce" || isAsleep(s)) return;
-  if (y >= FLOOR_Y - 2) walkTo(s, x - SPRITE_W / 2, SPEED_TROT, [{ mode: "tilt", ms: 1_000 }]);
+  if (y >= FLOOR_Y - 2) walkTo(s, x - HALF_W, SPEED_TROT, [{ mode: "tilt", ms: 1_000 }]);
   else {
     enter(s, "tilt", 1_300);
   }
 }
 
-const UPRIGHT: ReadonlySet<CatPose> = new Set<CatPose>([
-  "sit1", "sit2", "blink", "happy1", "happy2", "lookL", "lookR", "lookU", "tilt",
-  "pet1", "pet2", "chin1", "chin2", "yawn1", "yawn2", "meow1", "meow2", "groom1", "groom2",
-]);
-
-/** 房間座標 (x, y) 摸到貓的哪裡；沒碰到回傳 null。 */
-export function hitZone(s: CatSim, x: number, y: number): PetZone | null {
-  const { pose } = catPose(s);
-  const sprite = CAT_SPRITES[pose];
-  const lx = Math.round(x - Math.round(s.catX));
-  const ly = Math.round(y - (CAT_BASE_Y - s.lift));
-  const col = s.facingLeft ? lx : SPRITE_W - 1 - lx;
-  let hit = false;
-  for (let r = Math.max(0, ly - 2); r <= Math.min(SPRITE_H - 1, ly + 2) && !hit; r++) {
-    for (let c = Math.max(0, col - 2); c <= Math.min(SPRITE_W - 1, col + 2); c++) {
-      if (sprite[r][c] !== ".") { hit = true; break; }
-    }
-  }
-  if (!hit) return null;
-  if (pose === "belly1" || pose === "belly2") return col <= 17 ? "head" : "belly";
-  if (UPRIGHT.has(pose)) {
-    if (col > 34) return "back";
-    if (ly <= 12) return "head";
-    if (ly <= 19) return "chin";
-    return "belly";
-  }
-  // 側面與趴著的姿勢：頭在左邊，其餘算背
-  return col <= (pose.startsWith("sleep") || pose === "peek" ? 25 : 19) ? "head" : "back";
-}
-
-/** 開始撫摸；回傳摸到的部位，沒摸到（或正在飛撲）回傳 null */
+/** 開始撫摸某個部位；吃飯與飛撲途中不受影響 */
 export function strokeStart(s: CatSim, zone: PetZone) {
   s.lastInteract = s.t;
   if (isEating(s) || s.mode === "pounce") return;
@@ -301,19 +264,17 @@ export function strokeStart(s: CatSim, zone: PetZone) {
   enter(s, ZONE_MODE[zone], Infinity);
 }
 
-export function strokeMove(s: CatSim, x: number, y: number) {
+/** zone 為手目前所在的部位（由畫面查得），離開身體時傳 null */
+export function strokeMove(s: CatSim, zone: PetZone | null) {
   const st = s.stroke;
   if (!st) return;
   st.lastMoveAt = s.t;
   s.lastInteract = s.t;
   // 坐著被摸時，手移到別的部位牠會跟著換反應；翻肚與摸背維持到放手為止
-  if (st.zone === "head" || st.zone === "chin") {
-    const z = hitZone(s, x, y);
-    if (z && z !== st.zone) {
-      st.zone = z;
-      st.ms = 0;
-      enter(s, ZONE_MODE[z], Infinity);
-    }
+  if ((st.zone === "head" || st.zone === "chin") && zone && zone !== st.zone) {
+    st.zone = zone;
+    st.ms = 0;
+    enter(s, ZONE_MODE[zone], Infinity);
   }
 }
 
@@ -426,7 +387,7 @@ export function stepCat(s: CatSim, dt: number, ctx: SimContext, rng: () => numbe
       if (Math.abs(gap) > CHASE_NEAR && !(s.catX <= MIN_X && gap < 0) && !(s.catX >= MAX_X && gap > 0)) {
         if (s.mode !== "walk") enter(s, "walk", Infinity);
         s.rubbing = false;
-        advance(s, clampX(s.wandX - SPRITE_W / 2), SPEED_TROT, dt);
+        advance(s, clampX(s.wandX - HALF_W), SPEED_TROT, dt);
       } else {
         enter(s, "crouch", 650 + rng() * 450);
       }
@@ -470,12 +431,12 @@ export function stepCat(s: CatSim, dt: number, ctx: SimContext, rng: () => numbe
   } else if (s.t >= s.until) {
     const roll = rng();
     if (ctx.hunger <= HUNGRY_AT && roll < 0.6) {
-      walkTo(s, BOWL_EAT_X + 6, SPEED_STROLL, [{ mode: "beg", ms: 4_200 }]);
+      walkTo(s, BOWL_EAT_X + 14, SPEED_STROLL, [{ mode: "beg", ms: 4_200 }]);
     } else if (ctx.mood <= LONELY_AT && roll < 0.6) {
       enter(s, "beg", 3_200);
       ev.push({ type: "beg", why: "lonely" });
     } else if (ctx.mood >= HAPPY_AT && s.cursor && s.t - s.cursor.at < 6_000 && s.t >= s.nextRubAt) {
-      walkTo(s, s.cursor.x - SPRITE_W / 2, SPEED_STROLL);
+      walkTo(s, s.cursor.x - HALF_W, SPEED_STROLL);
       s.rubbing = true;
       s.nextRubAt = s.t + 14_000;
     } else if (roll < 0.45) {
@@ -487,61 +448,4 @@ export function stepCat(s: CatSim, dt: number, ctx: SimContext, rng: () => numbe
     }
   }
   return ev;
-}
-
-const alt = (s: CatSim, ms: number, a: CatPose, b: CatPose): CatPose =>
-  Math.floor((s.t - s.since) / ms) % 2 === 0 ? a : b;
-
-/** 目前該畫哪一格。look 方向以畫面為準，面向右（翻轉）時要對調左右影格。 */
-export function catPose(s: CatSim, teasing = false): { pose: CatPose } {
-  switch (s.mode) {
-    case "walk":
-      if (s.rubbing) return { pose: Math.floor(s.walkDist / 6) % 2 === 0 ? "rub1" : "rub2" };
-      return { pose: WALK_CYCLE[Math.floor(s.walkDist / 4.2) % WALK_CYCLE.length] };
-    case "go_eat":
-      return { pose: WALK_CYCLE[Math.floor(s.walkDist / 4.2) % WALK_CYCLE.length] };
-    case "eat": return { pose: alt(s, 230, "eat1", "eat2") };
-    case "groom": return { pose: alt(s, 360, "groom1", "groom2") };
-    case "happy": return { pose: alt(s, 230, "happy1", "happy2") };
-    case "yawn": {
-      const e = s.t - s.since;
-      return { pose: e < 300 || e > 1_200 ? "yawn1" : "yawn2" };
-    }
-    case "stretch":
-    case "pet_back":
-    case "caught":
-      return { pose: "play1" };
-    case "look_up": return { pose: "lookU" };
-    case "tilt": return { pose: "tilt" };
-    case "beg": {
-      const e = (s.t - s.since) % 1_500;
-      return { pose: e > 900 ? "meow2" : "meow1" };
-    }
-    case "crouch": return { pose: alt(s, 120, "crouch1", "crouch2") };
-    case "pounce": return { pose: "play2" };
-    case "pet_head": return { pose: alt(s, 380, "pet1", "pet2") };
-    case "pet_chin": return { pose: alt(s, 420, "chin1", "chin2") };
-    case "pet_belly": return { pose: "belly1" };
-    case "swat": return { pose: alt(s, 170, "belly2", "belly1") };
-    case "peek": return { pose: "peek" };
-    case "sleep": {
-      // 手靠近時會睜一隻眼偷瞄
-      const c = s.cursor;
-      const near = c && s.t - c.at < 1_500 && Math.abs(c.x - center(s)) < 28 && c.y > CAT_BASE_Y + 8;
-      return { pose: near ? "peek" : alt(s, 560, "sleep1", "sleep2") };
-    }
-    default: {
-      if (s.t % 2_830 >= 2_700) return { pose: "blink" };
-      const look = teasing
-        ? { x: s.wandX, y: s.wandY }
-        : s.cursor && s.t - s.cursor.at < 4_000 ? s.cursor : null;
-      if (look) {
-        const headX = s.catX + (s.facingLeft ? 22 : SPRITE_W - 1 - 22);
-        const dx = look.x - headX;
-        if (Math.abs(dx) > 14) return { pose: dx < 0 === s.facingLeft ? "lookL" : "lookR" };
-        if (look.y < CAT_BASE_Y + 6) return { pose: "lookU" };
-      }
-      return { pose: alt(s, 470, "sit1", "sit2") };
-    }
-  }
 }

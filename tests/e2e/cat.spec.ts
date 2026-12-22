@@ -33,7 +33,7 @@ test.describe("工具分頁：療癒貓咪（像素風）", () => {
 
     // 直接點擊貓咪摸摸頭
     await catSettled(page);
-    await clickRoom(page, 92, 66);
+    await clickRoom(page, 98, 68);
     await expect(page.locator(".cat-stat-val").first()).toHaveText("5 / 60");
     await expect(page.locator(".cat-speech")).toBeVisible();
 

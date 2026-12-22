@@ -6,7 +6,6 @@ import {
   COAT_PALETTES,
   ROOM_H,
   ROOM_W,
-  SPRITE_W,
   catTitle,
   formatCompanionTime,
   formatCountdown,
@@ -18,14 +17,12 @@ import {
   type PixelParticle,
 } from "./lib/pixelCat";
 import {
-  CAT_BASE_Y,
-  catPose,
+  HALF_W,
   cheerCat,
   createCatSim,
   feedCat,
   flickWand,
   greetCat,
-  hitZone,
   isAsleep,
   isEating,
   moveCursor,
@@ -39,6 +36,7 @@ import {
   strokeStart,
   type PetZone,
 } from "./lib/catSim";
+import { GROUND_Y, createCatAnim, hitZone, renderAnim, updateAnim } from "./lib/catAnim";
 
 export interface CatView {
   name: string;
@@ -109,6 +107,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
   onInputFocusRef.current = onInputFocus;
 
   const simRef = useRef(createCatSim());
+  const animRef = useRef(createCatAnim(simRef.current));
   const particlesRef = useRef<PixelParticle[]>([]);
 
   const say = useCallback((kind: DialogueKind, customText?: string) => {
@@ -120,8 +119,8 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
 
   const spawnBurst = useCallback((kind: PixelParticle["kind"], count: number, text?: string, color?: string) => {
     const s = simRef.current;
-    const cx = s.catX + SPRITE_W / 2;
-    const cy = CAT_BASE_Y + (isAsleep(s) || s.mode === "pet_belly" ? 14 : 4);
+    const cx = s.catX + HALF_W;
+    const cy = GROUND_Y - (isAsleep(s) || s.mode === "pet_belly" ? 20 : 32);
     if (kind === "text" && text) {
       const leftPct = Math.max(14, Math.min(86, (cx / ROOM_W) * 100));
       setFloatBadge({ id: badgeSeq.current++, text, leftPct, gold: color !== "#38BDF8" });
@@ -301,7 +300,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
         if (ev.type === "heart") spawnBurst("heart", 1);
         else if (ev.type === "zzz") {
           particlesRef.current.push({
-            x: s.catX + (s.facingLeft ? 12 : 34), y: CAT_BASE_Y + 12,
+            x: s.catX + HALF_W + (s.facingLeft ? -12 : 8), y: GROUND_Y - 20,
             vx: 0.08, vy: -0.14, life: 52, maxLife: 52, kind: "zzz",
           });
         } else if (ev.type === "stroke") void doPet(s.stroke?.zone ?? "head", { quiet: true });
@@ -338,14 +337,25 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
         const ctx = canvas.getContext("2d");
         if (ctx) {
           const dark = document.documentElement.dataset.theme !== "light";
+          // 以實體像素的整數倍作畫，任何縮放比例下像素大小都一致
+          const k = Math.max(2, Math.ceil((canvas.clientWidth * window.devicePixelRatio) / ROOM_W - 0.05));
+          if (canvas.width !== ROOM_W * k) {
+            canvas.width = ROOM_W * k;
+            canvas.height = ROOM_H * k;
+          }
+          ctx.setTransform(k, 0, 0, k, 0, 0);
+          const anim = animRef.current;
+          updateAnim(anim, s, dt, isTease);
+          const coat = cur?.coat ?? "orange";
+          const { grid, rig } = renderAnim(anim, s, coat, cur?.accessory ?? "none");
           renderCatRoom(ctx, {
-            coat: cur?.coat ?? "orange",
-            accessory: cur?.accessory ?? "none",
-            pose: catPose(s, isTease).pose,
-            catX: s.catX,
-            catY: CAT_BASE_Y,
+            coat,
+            grid,
+            catX: s.catX + HALF_W,
+            groundY: GROUND_Y,
+            shadowW: Math.abs(rig.hip.x - rig.chest.x) + rig.hipR + rig.chestR + 6,
+            shadowDx: (rig.hip.x + rig.chest.x) / 2,
             lift: s.lift,
-            facingLeft: s.facingLeft,
             teasing: isTease,
             wandX: s.wandX,
             wandY: s.wandY,
@@ -394,7 +404,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
       flickWand(s);
       return;
     }
-    const zone = hitZone(s, p.x, p.y);
+    const zone = hitZone(animRef.current, s, p.x, p.y);
     if (!zone) {
       pokeRoom(s, p.x, p.y);
       return;
@@ -410,8 +420,8 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
     if (!p) return;
     const s = simRef.current;
     if (teasing) moveWand(s, p.x, p.y);
-    else strokeMove(s, p.x, p.y);
-    e.currentTarget.style.cursor = teasing ? "" : s.stroke ? "grabbing" : hitZone(s, p.x, p.y) ? "grab" : "default";
+    else strokeMove(s, hitZone(animRef.current, s, p.x, p.y));
+    e.currentTarget.style.cursor = teasing ? "" : s.stroke ? "grabbing" : hitZone(animRef.current, s, p.x, p.y) ? "grab" : "default";
   };
 
   const onStageUp = () => strokeEnd(simRef.current);
