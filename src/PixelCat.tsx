@@ -54,8 +54,8 @@ interface Props {
 
 type SimMode = "idle" | "walk" | "sleep" | "happy" | "go_eat" | "eat" | "play";
 
-const BOWL_EAT_X = 23;
-const CAT_BASE_Y = FLOOR_Y + 1;
+const BOWL_EAT_X = 22;
+const CAT_BASE_Y = FLOOR_Y - 1;
 
 export function PixelCat({ onToast, onInputFocus }: Props) {
   const [cat, setCat] = useState<CatView | null>(null);
@@ -360,7 +360,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.mode = "sleep";
         } else if (now >= s.modeUntil) {
           if (Math.random() < 0.65) {
-            s.targetX = 32 + Math.random() * 64;
+            s.targetX = 28 + Math.random() * 62;
             s.mode = "walk";
           } else {
             s.modeUntil = now + 2000 + Math.random() * 2000;
