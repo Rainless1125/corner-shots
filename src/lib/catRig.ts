@@ -163,7 +163,7 @@ function drawLimb(g: CatGrid, c: CoatId, root: Pt, foot: Pt, bend: number, front
   const x0 = Math.min(root.x, mx, foot.x) - 4, x1 = Math.max(root.x, mx, foot.x) + 4;
   paint(g, front ? 4 : 3, x0, Math.min(root.y, foot.y) - 4, x1, Math.max(root.y, foot.y) + 3, (x, y) => {
     // 腳掌：略扁、往前凸
-    const fx = (x - (foot.x + toes)) / 2.1, fy = (y - (foot.y - 1.3)) / 1.6;
+    const fx = (x - (foot.x + toes)) / 2.4, fy = (y - (foot.y - 1.4)) / 1.7;
     if (fx * fx + fy * fy <= 1) return shade(legCoat(c, 1, front, near), !near);
     let best = 99, bt = 0;
     for (let i = 0; i <= n; i++) {
@@ -218,7 +218,7 @@ export const CEL_INFO: Record<CelId, CelInfo> = {
   headYawn1: { head: { x: 22, y: 11 }, acc: { cx: 22, crown: 1, eye: 11, neck: 19 } },
   headYawn2: { head: { x: 22, y: 11 }, acc: { cx: 22, crown: 1, eye: 11, neck: 20 } },
   headMeow: { head: { x: 22, y: 11 }, acc: { cx: 22, crown: 1, eye: 11, neck: 19 } },
-  walk: { head: { x: 11, y: 15, side: true }, spine: [20, 21, 40, 21, 7.5], tail: { x: 42, y: 17 }, acc: { cx: 11, crown: 6, eye: 15, neck: 22, side: true } },
+  walk: { head: { x: 11, y: 18, side: true }, spine: [20, 21, 40, 21, 7.5], tail: { x: 40.5, y: 16.5 }, acc: { cx: 10, crown: 9, eye: 18, neck: 24, side: true } },
   eat: { head: { x: 11, y: 20, side: true }, spine: [20, 21, 40, 21, 7.5], tail: { x: 40.5, y: 16.5 }, acc: { cx: 10, crown: 11, eye: 20, neck: 26, side: true } },
   bow: { head: { x: 20, y: 22 }, spine: [25, 27, 41, 19, 8], tail: { x: 43, y: 14 }, acc: { cx: 19, crown: 13, eye: 21, neck: 28 } },
   crouch: { head: { x: 20, y: 22 }, spine: [25, 28, 41, 25, 8], tail: { x: 43, y: 19 }, acc: { cx: 19, crown: 13, eye: 20, neck: 28 } },
@@ -422,16 +422,16 @@ export function rasterCat(r: Rig, coat: CoatId, t: number, tailAmp = 1, acc: Acc
     drawTail(g, r, m(root), coat, t, tailAmp);
   }
   const leg = (rx: number, foot: Pt, bend: number, front: boolean, near: boolean) =>
-    drawLimb(g, coat, m({ x: rx, y: -12.5 + (front ? r.front.y : r.rear.y) }), m(foot), bend * f, front, near, near ? (front ? 2.4 : 3) : 1.9, near ? 1.5 : 1.35, -0.6 * f);
+    drawLimb(g, coat, m({ x: rx, y: -10 + (front ? r.front.y : r.rear.y) }), m(foot), bend * f, front, near, near ? (front ? 2.6 : 3) : 2.2, near ? 1.9 : 1.6, -0.6 * f);
   const legs = r.body === "walk";
   if (legs) {
-    leg(-7.5, r.footFF, 0.5, true, false);
-    leg(10.5, r.footFH, 1.4, false, false);
+    leg(-9.5, r.footFF, 0.5, true, false);
+    leg(9.5, r.footFH, 0.8, false, false);
   }
   drawBody(g, r, bake(r.body, coat, acc));
   if (legs) {
-    leg(12.2, r.footNH, 1.4, false, true);
-    leg(-9, r.footNF, 0.4, true, true);
+    leg(11, r.footNH, 0.8, false, true);
+    leg(-7, r.footNF, 0.3, true, true);
   }
   if (r.headCel) drawHead(g, r, bake(r.headCel, coat, acc));
   outline(g);
@@ -444,11 +444,12 @@ export const SIT: Rig = {
   face: 1, lift: 0, body: "sit", headCel: "headOpen", stretch: 1,
   front: P(0, 0), rear: P(0, 0), head: P(0, 0), headA: 0, gazeX: 0, gazeY: 0, eye: 1, pupil: 0,
   tailA: 0.15, tailCurl: -2.3, tailLen: 17,
-  footNF: P(-10.5, 0), footFF: P(-8, -1), footNH: P(13.5, 0), footFH: P(11, -1),
+  // 近側與遠側的腳基準點幾乎相同，前後兩對才不會同時重疊
+  footNF: P(-8.5, 0), footFF: P(-9, -1), footNH: P(11, 0), footFH: P(10.5, -1),
 };
 const pose = (body: BodyCel, p: Partial<Rig> = {}): Rig => ({ ...SIT, body, headCel: null, ...p });
 
-export const STAND = pose("walk", { tailA: -0.95, tailCurl: -0.9, tailLen: 15 });
+export const STAND = pose("walk", { tailA: -1.0, tailCurl: -0.9, tailLen: 14 });
 export const EAT = pose("eat", { tailA: -1.0, tailCurl: -0.9, tailLen: 14 });
 export const BOW = pose("bow", { tailA: -1.2, tailCurl: -1.5, tailLen: 16 });
 export const CROUCH = pose("crouch", { tailA: -0.7, tailCurl: -1.4, tailLen: 15 });

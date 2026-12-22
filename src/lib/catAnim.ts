@@ -39,7 +39,7 @@ function step(phase: number, reach: number): Pt {
   const p = phase - Math.floor(phase);
   if (p < 0.62) return { x: reach * (p / 0.62 - 0.5), y: 0 };
   const q = (p - 0.62) / 0.38;
-  return { x: reach * (0.5 - q * q * (3 - 2 * q)), y: -Math.sin(Math.PI * q) * 3 };
+  return { x: reach * (0.5 - q * q * (3 - 2 * q)), y: -Math.sin(Math.PI * q) * 2.4 };
 }
 
 export function catTarget(s: CatSim, teasing: boolean): { rig: Rig; tail: number; walking: boolean } {
@@ -56,7 +56,7 @@ export function catTarget(s: CatSim, teasing: boolean): { rig: Rig; tail: number
     case "go_eat": {
       walking = true;
       const run = s.speed > 0.06 && s.mode === "walk";
-      const cycle = run ? 21 : 15;
+      const cycle = run ? 16 : 11.5; // 短腿小碎步
       const reach = cycle * 0.62, ph = s.walkDist / cycle;
       const bob = Math.sin(ph * Math.PI * 4) * 0.55;
       const foot = (base: Pt, offset: number) => { const f = step(ph + offset, reach); return at(base, f.x, f.y); };
