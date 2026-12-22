@@ -484,6 +484,7 @@ export default function App() {
             ))
           : tab === "tools" ? (
             <ToolsView
+              active={shown}
               tool={tool}
               onSelectTool={selectTool}
               colors={colors}

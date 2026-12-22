@@ -86,6 +86,7 @@ export const saveTool = (t: Tool) => {
 const rgbText = (c: { r: number; g: number; b: number }) => `rgb(${c.r}, ${c.g}, ${c.b})`;
 
 interface Props {
+  active: boolean;
   tool: Tool;
   onSelectTool: (t: Tool) => void;
   colors: PickedColor[];
@@ -103,7 +104,7 @@ interface Props {
 
 /** 「工具」分頁:上方小分頁切換各個工具(計算機、螢幕取色、螢幕取字、療癒貓咪) */
 export function ToolsView({
-  tool, onSelectTool, colors, onClearColors, palettes, ocrs, onClearOcrs, busy, onPickColor, onPickOcr, onToast, onInputFocus,
+  active, tool, onSelectTool, colors, onClearColors, palettes, ocrs, onClearOcrs, busy, onPickColor, onPickOcr, onToast, onInputFocus,
 }: Props) {
   return (
     <div className="tools">
@@ -129,7 +130,7 @@ export function ToolsView({
       ) : tool === "ocr" ? (
         <ScreenOcr items={ocrs} onClear={onClearOcrs} busy={busy} onPick={onPickOcr} onToast={onToast} />
       ) : (
-        <PixelCat onToast={onToast} onInputFocus={onInputFocus} />
+        <PixelCat active={active} onToast={onToast} onInputFocus={onInputFocus} />
       )}
     </div>
   );

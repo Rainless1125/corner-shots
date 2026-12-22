@@ -48,6 +48,7 @@ interface CatActionResult {
 }
 
 interface Props {
+  active: boolean;
   onToast: (msg: string, kind?: "info" | "error") => void;
   onInputFocus: (on: boolean) => void;
 }
@@ -57,7 +58,7 @@ type SimMode = "idle" | "walk" | "groom" | "sleep" | "happy" | "go_eat" | "eat" 
 const BOWL_EAT_X = 28;
 const CAT_BASE_Y = FLOOR_Y - 6;
 
-export function PixelCat({ onToast, onInputFocus }: Props) {
+export function PixelCat({ active, onToast, onInputFocus }: Props) {
   const [cat, setCat] = useState<CatView | null>(null);
   const [nextSecs, setNextSecs] = useState(1800);
   const [teasing, setTeasing] = useState(false);
@@ -167,13 +168,22 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     };
   }, [onToast, onInputFocus, say, spawnBurst]);
 
-  // 每秒平順遞減倒數顯示，每 30 秒由後端 cat-changed 自動校正
+  // 視窗開啟時才每秒平順遞減倒數；收起時完全停止計時器零耗電，重新彈出時向後端對時
   useEffect(() => {
+    if (!active) return;
+    invoke<CatView>("get_cat")
+      .then((view) => {
+        setCat(view);
+        setNextSecs(view.nextRewardSecs);
+        prevCansRef.current = view.cans;
+        prevMinutesRef.current = view.totalMinutes;
+      })
+      .catch(() => {});
     const id = window.setInterval(() => {
       setNextSecs((s) => (s > 1 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [active]);
 
   // 反應互動結果（含升等慶祝與經驗飄字）
   const handleActionResult = useCallback(
@@ -268,8 +278,9 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     });
   };
 
-  // 像素房間動畫迴圈（只在「療癒貓咪」分頁開啟時執行，視窗隱藏即卸載零耗電）
+  // 像素房間動畫迴圈（只在「療癒貓咪」分頁且視窗顯示時執行，視窗隱藏即完全停轉零耗電）
   useEffect(() => {
+    if (!active) return;
     let raf = 0;
     let lastTs = performance.now();
 
@@ -429,7 +440,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
 
     raf = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(raf);
-  }, [doPlay, spawnBurst]);
+  }, [active, doPlay, spawnBurst]);
 
   const onStageMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!teasing) return;
