@@ -163,11 +163,11 @@ function drawLimb(g: CatGrid, c: CoatId, root: Pt, foot: Pt, bend: number, front
   const x0 = Math.min(root.x, mx, foot.x) - 4, x1 = Math.max(root.x, mx, foot.x) + 4;
   paint(g, front ? 4 : 3, x0, Math.min(root.y, foot.y) - 4, x1, Math.max(root.y, foot.y) + 3, (x, y) => {
     // 腳掌：略扁、往前凸
-    const fx = (x - (foot.x + toes)) / 2.7, fy = (y - (foot.y - 1.4)) / 1.9;
+    const fx = (x - (foot.x + toes)) / 2.1, fy = (y - (foot.y - 1.3)) / 1.6;
     if (fx * fx + fy * fy <= 1) return shade(legCoat(c, 1, front, near), !near);
     let best = 99, bt = 0;
     for (let i = 0; i <= n; i++) {
-      const d = Math.hypot(x - pts[i].x, y - pts[i].y) - (w0 + (w1 - w0) * (i / n));
+      const d = Math.hypot(x - pts[i].x, y - pts[i].y) - (w1 + (w0 - w1) * (1 - i / n) ** 1.6); // 大腿往下快速收細
       if (d < best) { best = d; bt = i / n; }
     }
     return best <= 0 && y <= Math.max(root.y, foot.y) ? shade(legCoat(c, bt, front, near), !near) : 0;
@@ -422,15 +422,15 @@ export function rasterCat(r: Rig, coat: CoatId, t: number, tailAmp = 1, acc: Acc
     drawTail(g, r, m(root), coat, t, tailAmp);
   }
   const leg = (rx: number, foot: Pt, bend: number, front: boolean, near: boolean) =>
-    drawLimb(g, coat, m({ x: rx, y: -12.5 + (front ? r.front.y : r.rear.y) }), m(foot), bend * f, front, near, near ? 2.7 : 2.5, 2, -0.7 * f);
+    drawLimb(g, coat, m({ x: rx, y: -12.5 + (front ? r.front.y : r.rear.y) }), m(foot), bend * f, front, near, near ? (front ? 2.4 : 3) : 1.9, near ? 1.5 : 1.35, -0.6 * f);
   const legs = r.body === "walk";
   if (legs) {
-    leg(-7, r.footFF, 0.5, true, false);
-    leg(11.5, r.footFH, 1.8, false, false);
+    leg(-7.5, r.footFF, 0.5, true, false);
+    leg(10.5, r.footFH, 1.4, false, false);
   }
   drawBody(g, r, bake(r.body, coat, acc));
   if (legs) {
-    leg(12.5, r.footNH, 2, false, true);
+    leg(12.2, r.footNH, 1.4, false, true);
     leg(-9, r.footNF, 0.4, true, true);
   }
   if (r.headCel) drawHead(g, r, bake(r.headCel, coat, acc));
@@ -444,7 +444,7 @@ export const SIT: Rig = {
   face: 1, lift: 0, body: "sit", headCel: "headOpen", stretch: 1,
   front: P(0, 0), rear: P(0, 0), head: P(0, 0), headA: 0, gazeX: 0, gazeY: 0, eye: 1, pupil: 0,
   tailA: 0.15, tailCurl: -2.3, tailLen: 17,
-  footNF: P(-12.5, 0), footFF: P(-8, -0.5), footNH: P(14.5, 0), footFH: P(10.5, -0.5),
+  footNF: P(-10.5, 0), footFF: P(-8, -1), footNH: P(13.5, 0), footFH: P(11, -1),
 };
 const pose = (body: BodyCel, p: Partial<Rig> = {}): Rig => ({ ...SIT, body, headCel: null, ...p });
 
