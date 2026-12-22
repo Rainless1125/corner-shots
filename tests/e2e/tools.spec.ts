@@ -80,10 +80,10 @@ test("Esc:先清空算式,空白時再按一次收起視窗", async ({ app, page
   expect(await app.calls(/hide_popup/)).toEqual(["hide_popup"]);
 });
 
-test("工具小分頁:計算機 / 螢幕取色 / 螢幕取字,會記住上次選的", async ({ app, page }) => {
+test("工具小分頁:計算機 / 螢幕取色 / 螢幕取字 / 療癒貓咪,會記住上次選的", async ({ app, page }) => {
   await app.open({ tab: "tools" });
   await app.show("button");
-  await expect(page.locator(".tool-tabs button")).toHaveText(["計算機", "螢幕取色", "螢幕取字"]);
+  await expect(page.locator(".tool-tabs button")).toHaveText(["計算機", "螢幕取色", "螢幕取字", "療癒貓咪"]);
   await expect(page.getByLabel("算式", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "螢幕取色" }).click();
   await expect(page.getByRole("button", { name: "從螢幕取色" })).toBeVisible();
