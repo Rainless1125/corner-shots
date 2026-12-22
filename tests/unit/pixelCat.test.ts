@@ -17,9 +17,9 @@ import {
 const VALID_CHARS = new Set([".", "o", "b", "s", "l", "p", "q", "k", "e", "w"]);
 
 describe("pixelCat", () => {
-  it("keeps every pixel sprite pose at exact 20x18 dimensions with valid palette codes", () => {
+  it("keeps every 4-legged pixel sprite pose at exact 26x20 dimensions with valid palette codes", () => {
     const poses = Object.entries(CAT_SPRITES);
-    assert.ok(poses.length >= 12);
+    assert.ok(poses.length >= 15);
     for (const [pose, rows] of poses) {
       assert.equal(rows.length, SPRITE_H, `${pose} height must be ${SPRITE_H}`);
       for (let r = 0; r < rows.length; r++) {

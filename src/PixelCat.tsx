@@ -53,7 +53,7 @@ interface Props {
 
 type SimMode = "idle" | "walk" | "sleep" | "happy" | "go_eat" | "eat" | "play";
 
-const BOWL_EAT_X = 22;
+const BOWL_EAT_X = 23;
 const CAT_BASE_Y = FLOOR_Y + 1;
 
 export function PixelCat({ onToast, onInputFocus }: Props) {
@@ -85,11 +85,11 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
     mode: "idle" as SimMode,
     modeUntil: 0,
     lastInteract: performance.now(),
-    catX: 54,
-    targetX: 54,
-    facingLeft: false,
-    wandX: 82,
-    wandY: 34,
+    catX: 60,
+    targetX: 60,
+    facingLeft: true,
+    wandX: 92,
+    wandY: 36,
     bowlFilled: false,
     frameTick: 0,
     particles: [] as PixelParticle[],
@@ -290,7 +290,7 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.modeUntil = now + 2600;
         } else {
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.055);
+          s.catX += Math.sign(dx) * (dt * 0.052);
         }
       } else if (s.mode === "eat") {
         s.facingLeft = true;
@@ -303,16 +303,17 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           s.modeUntil = now + 900;
         }
       } else if (isTease && s.mode !== "play") {
-        // 逗貓模式：貓咪追著羽毛左右跑，靠近就撲上去！
-        const target = Math.max(14, Math.min(ROOM_W - SPRITE_W - 10, s.wandX - SPRITE_W / 2));
+        // 逗貓模式：四足追著羽毛左右跑，靠近就伏低飛撲！
+        const target = Math.max(16, Math.min(ROOM_W - SPRITE_W - 10, s.wandX - SPRITE_W / 2));
         const dx = target - s.catX;
-        if (Math.abs(dx) > 4) {
+        if (Math.abs(dx) > 5) {
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.048);
+          s.catX += Math.sign(dx) * (dt * 0.056);
           s.mode = "walk";
         } else {
+          s.facingLeft = s.wandX < s.catX + SPRITE_W / 2;
           s.mode = "play";
-          s.modeUntil = now + 700;
+          s.modeUntil = now + 800;
           if (now - lastPounceIpcRef.current > 1800) {
             lastPounceIpcRef.current = now;
             void doPlay();
@@ -328,16 +329,16 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
         if (Math.abs(dx) <= 1) {
           s.catX = s.targetX;
           s.mode = "idle";
-          s.modeUntil = now + 2200 + Math.random() * 2600;
+          s.modeUntil = now + 2400 + Math.random() * 2800;
         } else {
           s.facingLeft = dx < 0;
-          s.catX += Math.sign(dx) * (dt * 0.022);
+          s.catX += Math.sign(dx) * (dt * 0.028);
         }
       } else if (s.mode === "sleep") {
         if (s.frameTick % 45 === 0) {
           s.particles.push({
-            x: s.catX + (s.facingLeft ? 4 : 14),
-            y: CAT_BASE_Y + 5,
+            x: s.catX + (s.facingLeft ? 4 : 18),
+            y: CAT_BASE_Y + 6,
             vx: 0.06,
             vy: -0.11,
             life: 52,
@@ -346,12 +347,12 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
           });
         }
       } else {
-        // idle：靜置一陣子會散步，超過 22 秒沒互動會捲起來打盹
+        // idle：靜置一陣子會四足散步，超過 22 秒沒互動會捲成圓滾滾甜甜圈打盹
         if (now - s.lastInteract > 22000) {
           s.mode = "sleep";
         } else if (now >= s.modeUntil) {
           if (Math.random() < 0.65) {
-            s.targetX = 28 + Math.random() * 58;
+            s.targetX = 32 + Math.random() * 64;
             s.mode = "walk";
           } else {
             s.modeUntil = now + 2000 + Math.random() * 2000;
@@ -368,22 +369,23 @@ export function PixelCat({ onToast, onInputFocus }: Props) {
         if (p.life <= 0) s.particles.splice(i, 1);
       }
 
-      // 決定精靈動作影格
-      let pose: CatPose = "stand1";
+      // 決定精靈動作影格（走路使用 4 格對角四足步態）
+      let pose: CatPose = "sit1";
       const t = s.frameTick;
       if (s.mode === "walk" || s.mode === "go_eat") {
-        pose = Math.floor(t / 10) % 2 === 0 ? "walk1" : "walk2";
+        const walkFrames: readonly CatPose[] = ["walk1", "walk2", "walk3", "walk4"];
+        pose = walkFrames[Math.floor(t / 7) % 4];
       } else if (s.mode === "happy") {
-        pose = Math.floor(t / 10) % 2 === 0 ? "happy1" : "happy2";
+        pose = Math.floor(t / 11) % 2 === 0 ? "happy1" : "happy2";
       } else if (s.mode === "eat") {
         pose = Math.floor(t / 12) % 2 === 0 ? "eat1" : "eat2";
       } else if (s.mode === "play") {
-        pose = Math.floor(t / 9) % 2 === 0 ? "play1" : "play2";
+        pose = Math.floor(t / 12) % 2 === 0 ? "play1" : "play2";
       } else if (s.mode === "sleep") {
         pose = Math.floor(t / 32) % 2 === 0 ? "sleep1" : "sleep2";
       } else {
         if (t % 170 >= 162) pose = "blink";
-        else pose = Math.floor(t / 28) % 2 === 0 ? "stand1" : "stand2";
+        else pose = Math.floor(t / 28) % 2 === 0 ? "sit1" : "sit2";
       }
 
       const canvas = canvasRef.current;

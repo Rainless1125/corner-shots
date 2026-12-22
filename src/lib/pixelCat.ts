@@ -1,18 +1,20 @@
 /**
- * 「療癒貓咪」像素風繪製引擎、花色／配件定義、台詞與純工具函式。
+ * 「療癒貓咪」像素風繪製引擎、26×20 四足貓咪精靈圖、溫馨房間場景與純工具函式。
  *
  * 全部以純資料與 Canvas 2D 像素方格繪製（零外部圖片與網路資源），
- * 確保單檔免安裝體積精簡且在深淺主題下皆有銳利可愛的像素風格。
+ * 採 144×72 邏輯畫布整數倍像素呈現，確保深淺主題下皆有細膩且銳利的復古像素美感。
  */
 
 export type CoatId = "orange" | "calico" | "tuxedo" | "tabby" | "white" | "black";
 export type AccessoryId = "none" | "bell" | "bow" | "scarf" | "glasses" | "crown";
 export type CatPose =
-  | "stand1"
-  | "stand2"
+  | "sit1"
+  | "sit2"
   | "blink"
   | "walk1"
   | "walk2"
+  | "walk3"
+  | "walk4"
   | "happy1"
   | "happy2"
   | "eat1"
@@ -45,22 +47,22 @@ export interface AccessoryDef {
   unlockLevel: number;
 }
 
-export const SPRITE_W = 20;
-export const SPRITE_H = 18;
+export const SPRITE_W = 26;
+export const SPRITE_H = 20;
 
 export const COAT_PALETTES: readonly CoatPalette[] = [
   {
     id: "orange",
     label: "橘貓",
     swatch: "#F59E42",
-    outline: "#2B1E2A",
-    base: "#F59E42",
-    shadow: "#D97724",
-    light: "#FFF1D6",
-    patch: "#D46A1B",
-    patch2: "#E07D28",
-    pink: "#F994A6",
-    eye: "#2B222C",
+    outline: "#2B1D28",
+    base: "#F6A448",
+    shadow: "#D97926",
+    light: "#FFF3DC",
+    patch: "#CF681B",
+    patch2: "#E17F2B",
+    pink: "#FA96AA",
+    eye: "#2A202B",
     white: "#FFFFFF",
   },
   {
@@ -68,12 +70,12 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
     label: "三花",
     swatch: "#F4A261",
     outline: "#2A212C",
-    base: "#FBF8F3",
-    shadow: "#E2DACD",
+    base: "#FCF9F4",
+    shadow: "#DFD7CA",
     light: "#FFFFFF",
     patch: "#F08C3A",
-    patch2: "#4B4854",
-    pink: "#F898AA",
+    patch2: "#4B4856",
+    pink: "#F998AC",
     eye: "#2B222C",
     white: "#FFFFFF",
   },
@@ -81,12 +83,12 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
     id: "tuxedo",
     label: "賓士",
     swatch: "#3B3E4F",
-    outline: "#191A22",
+    outline: "#171820",
     base: "#383B4B",
-    shadow: "#262836",
+    shadow: "#242634",
     light: "#F6F8FC",
-    patch: "#2C2E3C",
-    patch2: "#2C2E3C",
+    patch: "#2B2E3C",
+    patch2: "#2B2E3C",
     pink: "#F695A8",
     eye: "#FBBF24",
     white: "#FFFFFF",
@@ -96,11 +98,11 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
     label: "虎斑",
     swatch: "#9BA3B4",
     outline: "#232630",
-    base: "#A8B0C0",
-    shadow: "#81899B",
-    light: "#EFF2F8",
-    patch: "#565E70",
-    patch2: "#677084",
+    base: "#AAB2C2",
+    shadow: "#7E8799",
+    light: "#F1F4FA",
+    patch: "#555E72",
+    patch2: "#687287",
     pink: "#F599AB",
     eye: "#22C55E",
     white: "#FFFFFF",
@@ -110,8 +112,8 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
     label: "白貓",
     swatch: "#F2F5FA",
     outline: "#2E3342",
-    base: "#F7F9FC",
-    shadow: "#D8E0EE",
+    base: "#F8FAFD",
+    shadow: "#D6DFEE",
     light: "#FFFFFF",
     patch: "#E8EEF7",
     patch2: "#E8EEF7",
@@ -123,12 +125,12 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
     id: "black",
     label: "黑貓",
     swatch: "#2B2C38",
-    outline: "#121218",
+    outline: "#101016",
     base: "#2E303E",
-    shadow: "#1E1F2A",
-    light: "#434659",
-    patch: "#232531",
-    patch2: "#232531",
+    shadow: "#1D1F2A",
+    light: "#43465A",
+    patch: "#222430",
+    patch2: "#222430",
     pink: "#E68298",
     eye: "#FACC15",
     white: "#FFFBEB",
@@ -148,267 +150,355 @@ export function getCoatPalette(id: string): CoatPalette {
   return COAT_PALETTES.find((c) => c.id === id) ?? COAT_PALETTES[0];
 }
 
-/** 20x18 像素貓咪精靈圖（每行固定 20 字元，頭在左中、尾巴在右側，面向右） */
+/**
+ * 26×20 四足像素貓咪精靈圖（每列嚴格 26 字元，預設面向左：頭在左、四足身軀在中、尾巴在右；
+ * 面向右時水平翻轉）。
+ *
+ * 色碼說明：
+ * `.` 透明 / `o` 輪廓 / `b` 主毛色 / `s` 陰影與遠側腳 / `l` 奶油白肚與白襪
+ * `p` 花紋色1 / `q` 花紋色2（三花深斑） / `k` 粉耳鼻腮紅 / `e` 瞳孔 / `w` 眼神光
+ */
 export const CAT_SPRITES: Record<CatPose, readonly string[]> = {
-  stand1: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo....",
-    "..obkeebkkbeekbo....",
-    "..obbbllllllbbbo..oo",
-    "...oobbbllbbboo..opo",
-    "....obbbllbbbbo..obo",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+  // 乖巧坐姿（前兩腳併攏在前、後腿收在身側、長尾巴高翹微擺）
+  sit1: [
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo.............",
+    "...obboooobbo.............",
+    "..obbpbbpbbbbo........oo..",
+    "..obbbbbbbbbbbo......opbo.",
+    "..obwebbbwebbbo.......obo.",
+    "..okeebkkbeebko.......obo.",
+    "...obllllllbbbo.......obo.",
+    "....oobllbbbbooo......obo.",
+    "....obbbllbbbbpbo.....obo.",
+    "...obbbbllbbbbqbbo...oboo.",
+    "...obpbbllbbbbbbbo..obbo..",
+    "...obbbbllbbbbssbooobbo...",
+    "...osbbbllbbbosbbbbbbo....",
+    "....obbllllbbosbbbbbo.....",
+    "....ollooollo.oolloo......",
+    "....oooo.oooo..oooo.......",
+    "..........................",
   ],
-  stand2: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo....",
-    "..obkeebkkbeekbo.oo.",
-    "..obbbllllllbbboopo.",
-    "...oobbbllbbboo.obo.",
-    "....obbbllbbbbo.obo.",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+  sit2: [
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo.............",
+    "...obboooobbo.............",
+    "..obbpbbpbbbbo.........oo.",
+    "..obbbbbbbbbbbo.......opbo",
+    "..obwebbbwebbbo........obo",
+    "..okeebkkbeebko........obo",
+    "...obllllllbbbo.......obo.",
+    "....oobllbbbbooo......obo.",
+    "....obbbllbbbbpbo.....obo.",
+    "...obbbbllbbbbqbbo...oboo.",
+    "...obpbbllbbbbbbbo..obbo..",
+    "...obbbbllbbbbssbooobbo...",
+    "...osbbbllbbbosbbbbbbo....",
+    "....obbllllbbosbbbbbo.....",
+    "....ollooollo.oolloo......",
+    "....oooo.oooo..oooo.......",
+    "..........................",
   ],
   blink: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obkoobkkbookbo....",
-    "..obbbllllllbbbo..oo",
-    "...oobbbllbbboo..opo",
-    "....obbbllbbbbo..obo",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo.............",
+    "...obboooobbo.............",
+    "..obbpbbpbbbbo........oo..",
+    "..obbbbbbbbbbbo......opbo.",
+    "..obbbbbbbbbbbbo......obo.",
+    "..okoobkkbookbo.......obo.",
+    "...obllllllbbbo.......obo.",
+    "....oobllbbbbooo......obo.",
+    "....obbbllbbbbpbo.....obo.",
+    "...obbbbllbbbbqbbo...oboo.",
+    "...obpbbllbbbbbbbo..obbo..",
+    "...obbbbllbbbbssbooobbo...",
+    "...osbbbllbbbosbbbbbbo....",
+    "....obbllllbbosbbbbbo.....",
+    "....ollooollo.oolloo......",
+    "....oooo.oooo..oooo.......",
+    "..........................",
   ],
+
+  // 四足小跑步循環（4 格：對角交錯步態，前左／前右／後左／後右四隻腳清晰分層）
   walk1: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo....",
-    "..obkeebkkbeekbo....",
-    "..obbbllllllbbbo.oo.",
-    "...oobbbllbbboo.opo.",
-    "....obbbllbbbbo.obo.",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "...olloo....oollo...",
-    "...oooo......oooo...",
-    "....................",
+    "..........................",
+    "..........................",
+    "..oo....oo................",
+    "..obko..okbo..............",
+    "..obboooobbo..............",
+    ".obbpbbpbbbbo..........oo.",
+    ".obbbbbbbbbbbo........opbo",
+    ".obwebbbwebbbo.........obo",
+    ".okeebkkbeebko........obo.",
+    "..obllllllbbbooooooooobo..",
+    "...oobllbbbbbbpbbqbbbboo..",
+    ".....obbbbbbbbpbbqbbbbbo..",
+    ".....obbbbbbbbbbbpbbbbbo..",
+    ".....osbbllllllbbbbsssbo..",
+    "......oobllllllbbbbbbbo...",
+    ".....obbo.oso..oso..obbo..",
+    "....obbo..oso...oso..obbo.",
+    "....ollo..olo...olo..ollo.",
+    "....oooo..ooo...ooo..oooo.",
+    "..........................",
   ],
   walk2: [
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo....",
-    "..obkeebkkbeekbo....",
-    "..obbbllllllbbbo..oo",
-    "...oobbbllbbboo..opo",
-    "....obbbllbbbbo..obo",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    ".....ollo..ollo.....",
-    ".....oooo..oooo.....",
-    "....................",
-    "....................",
+    "..........................",
+    "..oo....oo................",
+    "..obko..okbo..............",
+    "..obboooobbo..............",
+    ".obbpbbpbbbbo.........oo..",
+    ".obbbbbbbbbbbo.......opbo.",
+    ".obwebbbwebbbo........obo.",
+    ".okeebkkbeebko........obo.",
+    "..obllllllbbbooooooooobo..",
+    "...oobllbbbbbbpbbqbbbboo..",
+    ".....obbbbbbbbpbbqbbbbbo..",
+    ".....obbbbbbbbbbbpbbbbbo..",
+    ".....osbbllllllbbbbsssbo..",
+    "......oobllllllbbbbbbbo...",
+    "......obbooso....osoobbo..",
+    "......obbooso....osoobbo..",
+    "......olloooo....oooollo..",
+    "......oooo..........oooo..",
+    "..........................",
+    "..........................",
   ],
+  walk3: [
+    "..........................",
+    "..........................",
+    "..oo....oo................",
+    "..obko..okbo..............",
+    "..obboooobbo..............",
+    ".obbpbbpbbbbo........oo...",
+    ".obbbbbbbbbbbo......opbo..",
+    ".obwebbbwebbbo.......obo..",
+    ".okeebkkbeebko.......obo..",
+    "..obllllllbbbooooooooobo..",
+    "...oobllbbbbbbpbbqbbbboo..",
+    ".....obbbbbbbbpbbqbbbbbo..",
+    ".....obbbbbbbbbbbpbbbbbo..",
+    ".....osbbllllllbbbbsssbo..",
+    "......oobllllllbbbbbbbo...",
+    ".....oso..obbo..obbo.oso..",
+    "....oso...obbo..obbo..oso.",
+    "....olo...ollo..ollo..olo.",
+    "....ooo...oooo..oooo..ooo.",
+    "..........................",
+  ],
+  walk4: [
+    "..........................",
+    "..oo....oo................",
+    "..obko..okbo..............",
+    "..obboooobbo..............",
+    ".obbpbbpbbbbo.........oo..",
+    ".obbbbbbbbbbbo.......opbo.",
+    ".obwebbbwebbbo........obo.",
+    ".okeebkkbeebko........obo.",
+    "..obllllllbbbooooooooobo..",
+    "...oobllbbbbbbpbbqbbbboo..",
+    ".....obbbbbbbbpbbqbbbbbo..",
+    ".....obbbbbbbbbbbpbbbbbo..",
+    ".....osbbllllllbbbbsssbo..",
+    "......oobllllllbbbbbbbo...",
+    "......osoobbo....obbooso..",
+    "......osoobbo....obbooso..",
+    "......oooollo....olloooo..",
+    "..........oooo..oooo......",
+    "..........................",
+    "..........................",
+  ],
+
+  // 開心蹭蹭／摸摸頭（瞇眼 ^ ^ + 紅通通臉頰 + 尾巴高翹成問號）
   happy1: [
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obboobbbboobbo....",
-    "..obkobbkkbbokbo.oo.",
-    "..obbbllllllbbboopo.",
-    "...oobbbllbbboo.obo.",
-    "..ooolbbllbbboooobo.",
-    "..olobppblbbbpboobo.",
-    "...oobbbllllbbbooboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
-    "....................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo.............",
+    "...obboooobbo........ooo..",
+    "..obbpbbpbbbbo......opbbo.",
+    "..obbbbbbbbbbbo.....ob.bo.",
+    "..obboobbboobbo.......obo.",
+    "..okkobbkkbbkko.......obo.",
+    "...obllllllbbbo.......obo.",
+    "....oobllbbbbooo......obo.",
+    "....obbbllbbbbpbo.....obo.",
+    "...obbbbllbbbbqbbo...oboo.",
+    "...obpbbllbbbbbbbo..obbo..",
+    "...obbbbllbbbbssbooobbo...",
+    "...osbbbllbbbosbbbbbbo....",
+    "....obbllllbbosbbbbbo.....",
+    "....ollooollo.oolloo......",
+    "....oooo.oooo..oooo.......",
+    "..........................",
+    "..........................",
   ],
   happy2: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obboobbbboobbo....",
-    "..obkobbkkbbokbo..oo",
-    "..obbbllllllbbbo.opo",
-    "...oobbbllbbboo..obo",
-    "....obbbllbbbbo..obo",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo........ooo..",
+    "...obboooobbo.......opbbo.",
+    "..obbpbbpbbbbo......ob.bo.",
+    "..obbbbbbbbbbbo.......obo.",
+    "..obboobbboobbo.......obo.",
+    "..okkobbkkbbkko.......obo.",
+    "...obllllllbbbo.......obo.",
+    "....oobllbbbbooo......obo.",
+    "....obbbllbbbbpbo....oboo.",
+    "...obbbbllbbbbqbbo..obbo..",
+    "...obpbbllbbbbbbbooobbo...",
+    "...obbbbllbbbbssbbbbbo....",
+    "...osbbbllbbbosbbbbbbo....",
+    "....obbllllbbosbbbbbo.....",
+    "....ollooollo.oolloo......",
+    "....oooo.oooo..oooo.......",
+    "..........................",
   ],
+
+  // 四足低頭大口吃罐頭（四隻腳穩踩地板，頭俯低貼近左側貓碗）
   eat1: [
-    "....................",
-    "....................",
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obboobbbboobbo..oo",
-    "..obkobbkkbbokbo.opo",
-    "..obbbllkkllbbbo.obo",
-    "...oobbbllbbboo..obo",
-    "...obppblbbbpbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    ".....................oo...",
+    "....................opbo..",
+    "..oo....oo...........obo..",
+    "..obko..okbo..oooooooobo..",
+    "..obboooobbooobbpbbqbbboo.",
+    ".obbpbbpbbbbbbbbbpbqbbbbbo",
+    ".obbbbbbbbbbbbbbbbbpbbbbbo",
+    ".obboobbboobbbbbbbbbssssbo",
+    ".okkobbkkbbkkobllllbbbbbbo",
+    "..obllkkllbbbooblllbbbbbbo",
+    "...oobbbbbboo.obbo..obbo..",
+    ".....obbo.oso.obbo..obbo..",
+    ".....ollo.olo.ollo..ollo..",
+    ".....oooo.ooo.oooo..oooo..",
+    "..........................",
   ],
   eat2: [
-    "....................",
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obboobbbboobbo.oo.",
-    "..obkobbkkbbokboopo.",
-    "..obbbllllllbbboobo.",
-    "...oobbbllbbboo..obo",
-    "...obppblbbbpbo..obo",
-    "...obbbllllbbbo.oboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo..oollo....",
-    "....oooo....oooo....",
-    "....................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "......................oo..",
+    ".....................opbo.",
+    "..oo....oo............obo.",
+    "..obko..okbo..ooooooooobo.",
+    "..obboooobbooobbpbbqbbboo.",
+    ".obbpbbpbbbbbbbbbpbqbbbbbo",
+    ".obbbbbbbbbbbbbbbbbpbbbbbo",
+    ".obboobbboobbbbbbbbbssssbo",
+    ".okkobbkkbbkkobllllbbbbbbo",
+    "..obllllllbbbooblllbbbbbbo",
+    "...oobbbbbboo.obbo..obbo..",
+    ".....obbo.oso.obbo..obbo..",
+    ".....obbo.oso.obbo..obbo..",
+    ".....ollo.olo.ollo..ollo..",
+    ".....oooo.ooo.oooo..oooo..",
+    "..........................",
   ],
+
+  // 逗貓獵捕姿勢（play1 壓低前胸翹屁股準備撲、play2 後腳蹬地伸出左前掌拍羽毛！）
   play1: [
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo....",
-    "..obkeebkkbeekbo....",
-    "..obbbllllllbbbo.oo.",
-    "...oobbbllbbboooopo.",
-    ".oo.obbbllbbbbo.obo.",
-    "olloobppblbbbpboobo.",
-    ".oooobbbllllbbbooboo",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    ".....ollo..oollo....",
-    ".....oooo...oooo....",
-    "....................",
-    "....................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "......................oo..",
+    ".....................opbo.",
+    "......................obo.",
+    "...............ooooooobo..",
+    "..oo....oo....obpbbqbbboo.",
+    "..obko..okbo.obbbpbqbbbbbo",
+    "..obboooobboobbbbbbpbbbbbo",
+    ".obbpbbpbbbbbbbbbbbbssssbo",
+    ".obbbbbbbbbbbbllllbbbbbbbo",
+    ".obwebbbwebbboobllbbbbbbbo",
+    ".okeebkkbeebko.oobbbbbboo.",
+    "..obllllllbbbo...obbo.obbo",
+    "...oobbbbbboo....obbo.obbo",
+    "..oooollo.olo....ollo.ollo",
+    "..ooooooo.ooo....oooo.oooo",
+    "..........................",
+    "..........................",
   ],
   play2: [
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbo....",
-    "..obbbbbbbbbbbbo....",
-    "..obbwebbbbwebbo..oo",
-    "..obkeebkkbeekbo.opo",
-    "..obbbllllllbbbo.obo",
-    "...oobbbllbbboo..obo",
-    "....obbbllbbbbo.oobo",
-    "...obppblbbbpboollo.",
-    "...obbbllllbbbooooo.",
-    "...obqbllllbbboobbo.",
-    "...osbbllllbbbssbo..",
-    "....olloo....oollo..",
-    "....oooo......oooo..",
-    "....................",
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo.............",
+    "...obboooobbo.............",
+    "..obbpbbpbbbbo........oo..",
+    "..obbbbbbbbbbbo......opbo.",
+    "..obwebbbwebbbo.......obo.",
+    "..okeebkkbeebko.......obo.",
+    "oo.obllllllbbbo.......obo.",
+    "olooobllbbbboooo.....oboo.",
+    ".ooobbbbllbbbbpbo...obbo..",
+    "....obbbllbbbbqbbooobbo...",
+    "....obpbbllbbbbbbbbbbo....",
+    ".....osbbllbbbbbbssbbo....",
+    "......ooobbbbbbso..obbo...",
+    ".......obbo..oso...obbo...",
+    ".......ollo..olo...ollo...",
+    ".......oooo..ooo...oooo...",
+    "..........................",
   ],
+
+  // 捲成一顆圓滾滾貓咪甜甜圈睡覺（呼吸微起伏）
   sleep1: [
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbooo..",
-    "..obbbbbbbbbbbbppbo.",
-    "..obboobbbboobbbbbo.",
-    "..obkobbkkbbokbqbbo.",
-    "..obbbllllllbbbbsoo.",
-    "..oosbbbbbbbbbssso..",
-    "...oooooooooooooo...",
-    "....................",
-    "....................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo..oooooo.....",
+    "...obboooobboobbpbbqboo...",
+    "..obbpbbpbbbbbbbpbqbbbbo..",
+    "..obbbbbbbbbbbbbbbpbbbbbo.",
+    "..obboobbboobbbbbbbqbbbbo.",
+    "..okkobbkkbbkkobbbbbsssbo.",
+    "..obllllllbbbbbbssssbbbbo.",
+    "...oooollbbbbbbbbbppbbboo.",
+    "....oooooooooooooooooooo..",
+    "..........................",
   ],
   sleep2: [
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....................",
-    "....oo......oo......",
-    "...obbo....obbo.....",
-    "...obkooooobko......",
-    "..obbbpbbbbqbbbooo..",
-    "..obbbbbbbbbbbbppbo.",
-    "..obboobbbboobbbbbo.",
-    "..obkobbkkbbokbqbbo.",
-    "..obbbllllllbbbbsoo.",
-    "..oosbbbbbbbbbssso..",
-    "...oooooooooooooo...",
-    "....................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "....oo....oo..............",
+    "...obko..okbo..oooooo.....",
+    "...obboooobboobbpbbqboo...",
+    "..obbpbbpbbbbbbbpbqbbbbo..",
+    "..obbbbbbbbbbbbbbbpbbbbbo.",
+    "..obboobbboobbbbbbbqbbbbo.",
+    "..okkobbkkbbkkobbbbbsssbo.",
+    "..obllllllbbbbbbssssbbbbo.",
+    "...ooooooooooooooooooooo..",
+    "..........................",
   ],
 };
 
@@ -518,8 +608,8 @@ export interface RoomRenderState {
   coat: CoatId;
   accessory: AccessoryId;
   pose: CatPose;
-  catX: number; // logical pixel X (0..180)
-  catY: number; // logical pixel Y baseline (default ~64)
+  catX: number;
+  catY: number;
   facingLeft: boolean;
   teasing: boolean;
   wandX: number;
@@ -531,10 +621,29 @@ export interface RoomRenderState {
   particles: readonly PixelParticle[];
 }
 
-/** 畫布邏輯像素解析度（128×64，以整數倍 3x 呈現在 384×192，每格皆為銳利大像素） */
-export const ROOM_W = 128;
-export const ROOM_H = 64;
-export const FLOOR_Y = 44;
+/** 畫布邏輯像素解析度（144×72，呈現為 384×192 的高密度復古像素房間） */
+export const ROOM_W = 144;
+export const ROOM_H = 72;
+export const FLOOR_Y = 48;
+
+/** 每個動作的頭部錨點（對應耳朵左上角起點），讓所有配件在坐／跑／吃／撲／睡都能精準貼合 */
+const HEAD_ANCHOR: Record<CatPose, { dx: number; dy: number }> = {
+  sit1: { dx: 0, dy: 0 },
+  sit2: { dx: 0, dy: 0 },
+  blink: { dx: 0, dy: 0 },
+  walk1: { dx: -1, dy: 0 },
+  walk2: { dx: -1, dy: -1 },
+  walk3: { dx: -1, dy: 0 },
+  walk4: { dx: -1, dy: -1 },
+  happy1: { dx: 0, dy: -1 },
+  happy2: { dx: 0, dy: 0 },
+  eat1: { dx: -1, dy: 5 },
+  eat2: { dx: -1, dy: 4 },
+  play1: { dx: -1, dy: 5 },
+  play2: { dx: 0, dy: 0 },
+  sleep1: { dx: 0, dy: 7 },
+  sleep2: { dx: 0, dy: 8 },
+};
 
 function drawSprite(
   ctx: CanvasRenderingContext2D,
@@ -582,98 +691,81 @@ function drawAccessory(
   if (acc === "none") return;
   const rx = Math.round(x);
   const ry = Math.round(y);
+  const { dx: ox, dy: oy } = HEAD_ANCHOR[pose];
   const put = (col: number, row: number, color: string) => {
-    const dx = flipX ? SPRITE_W - 1 - col : col;
+    const c = col + ox;
+    const r = row + oy;
+    if (c < 0 || c >= SPRITE_W) return;
+    const px = flipX ? SPRITE_W - 1 - c : c;
     ctx.fillStyle = color;
-    ctx.fillRect(rx + dx, ry + row, 1, 1);
+    ctx.fillRect(rx + px, ry + r, 1, 1);
   };
 
-  // 不同姿勢的頭部垂直位移
-  const dy =
-    pose === "sleep1"
-      ? 5
-      : pose === "sleep2"
-        ? 6
-        : pose === "eat1"
-          ? 2
-          : pose === "eat2"
-            ? 1
-            : pose === "walk2" || pose === "happy1" || pose === "play1"
-              ? -1
-              : 0;
-
   if (acc === "crown") {
-    const cr = 1 + dy;
     const gold = "#FACC15";
     const shade = "#CA8A04";
     const gem = "#EF4444";
-    put(6, cr - 1, gold);
-    put(8, cr - 1, gold);
-    put(9, cr - 1, gold);
-    put(11, cr - 1, gold);
-    for (let c = 6; c <= 11; c++) put(c, cr, gold);
-    for (let c = 6; c <= 11; c++) put(c, cr + 1, shade);
-    put(8, cr, gem);
-    put(9, cr, gem);
+    put(6, 1, gold);
+    put(8, 1, gold);
+    put(10, 1, gold);
+    for (let c = 6; c <= 10; c++) put(c, 2, gold);
+    for (let c = 6; c <= 10; c++) put(c, 3, shade);
+    put(8, 2, gem);
     return;
   }
 
   if (acc === "glasses") {
-    const gr = 6 + dy;
     const frame = "#111827";
     const lens = "#1E293B";
     const glare = "#93C5FD";
-    for (let c = 4; c <= 13; c++) put(c, gr, frame);
-    put(4, gr + 1, frame);
-    put(5, gr + 1, glare);
-    put(6, gr + 1, lens);
-    put(7, gr + 1, frame);
-    put(10, gr + 1, frame);
-    put(11, gr + 1, glare);
-    put(12, gr + 1, lens);
-    put(13, gr + 1, frame);
+    for (let c = 4; c <= 12; c++) put(c, 7, frame);
+    put(4, 8, frame);
+    put(5, 8, glare);
+    put(6, 8, lens);
+    put(7, 8, frame);
+    put(9, 8, frame);
+    put(10, 8, glare);
+    put(11, 8, lens);
+    put(12, 8, frame);
     return;
   }
 
   if (pose === "sleep1" || pose === "sleep2") return;
 
   if (acc === "bell") {
-    const nr = 9 + dy;
-    for (let c = 5; c <= 12; c++) put(c, nr, "#EF4444");
-    put(8, nr + 1, "#FACC15");
-    put(9, nr + 1, "#FACC15");
-    put(8, nr + 2, "#CA8A04");
-    put(9, nr + 2, "#FDE047");
+    for (let c = 5; c <= 11; c++) put(c, 10, "#EF4444");
+    put(7, 11, "#FACC15");
+    put(8, 11, "#FACC15");
+    put(7, 12, "#CA8A04");
+    put(8, 12, "#FDE047");
     return;
   }
 
   if (acc === "bow") {
-    const nr = 9 + dy;
     const red = "#E11D48";
     const bright = "#FB7185";
-    put(6, nr, red);
-    put(7, nr, bright);
-    put(8, nr, "#9F1239");
-    put(9, nr, "#9F1239");
-    put(10, nr, bright);
-    put(11, nr, red);
-    put(6, nr + 1, red);
-    put(7, nr + 1, red);
-    put(10, nr + 1, red);
-    put(11, nr + 1, red);
+    put(5, 10, red);
+    put(6, 10, bright);
+    put(7, 10, "#9F1239");
+    put(8, 10, "#9F1239");
+    put(9, 10, bright);
+    put(10, 10, red);
+    put(5, 11, red);
+    put(6, 11, red);
+    put(9, 11, red);
+    put(10, 11, red);
     return;
   }
 
   if (acc === "scarf") {
-    const nr = 9 + dy;
-    for (let c = 4; c <= 13; c++) {
-      put(c, nr, c % 2 === 0 ? "#EF4444" : "#FEF2F2");
-      put(c, nr + 1, c % 2 === 0 ? "#DC2626" : "#FCA5A5");
+    for (let c = 4; c <= 12; c++) {
+      put(c, 10, c % 2 === 0 ? "#EF4444" : "#FEF2F2");
+      put(c, 11, c % 2 === 0 ? "#DC2626" : "#FCA5A5");
     }
-    put(11, nr + 2, "#EF4444");
-    put(12, nr + 2, "#FEF2F2");
-    put(11, nr + 3, "#DC2626");
-    put(12, nr + 3, "#EF4444");
+    put(10, 12, "#EF4444");
+    put(11, 12, "#FEF2F2");
+    put(10, 13, "#DC2626");
+    put(11, 13, "#EF4444");
   }
 }
 
@@ -705,30 +797,41 @@ function drawMiniZ(ctx: CanvasRenderingContext2D, x: number, y: number, color: s
   ctx.fillRect(rx, ry + 3, 4, 1);
 }
 
-/** 繪製整個溫馨像素貓咪房間與動態貓咪 */
+/** 繪製整個溫馨像素貓咪房間與四足動態貓咪 */
 export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState) {
   ctx.imageSmoothingEnabled = false;
   const phase = timeOfDayPhase(st.hour);
 
-  // 1. 牆壁與溫馨條紋壁紙
-  const wallBg = st.dark ? "#202330" : "#F3EDE2";
-  const wallStripe = st.dark ? "#252938" : "#ECE4D5";
-  const trimColor = st.dark ? "#353B4E" : "#D8CCB9";
+  // 1. 牆壁、條紋壁紙與木質腰板
+  const wallBg = st.dark ? "#1E2230" : "#F6EFE4";
+  const wallStripe = st.dark ? "#232838" : "#EFE6D8";
+  const wainscot = st.dark ? "#282634" : "#E5D5BE";
+  const wainscotLine = st.dark ? "#333044" : "#D6C1A3";
+  const trimColor = st.dark ? "#3C3A50" : "#C5AC89";
+
   ctx.fillStyle = wallBg;
   ctx.fillRect(0, 0, ROOM_W, FLOOR_Y);
   ctx.fillStyle = wallStripe;
   for (let x = 0; x < ROOM_W; x += 8) {
-    ctx.fillRect(x, 0, 2, FLOOR_Y);
+    ctx.fillRect(x, 0, 2, FLOOR_Y - 12);
+  }
+  // 下半部護牆木腰板
+  ctx.fillStyle = wainscot;
+  ctx.fillRect(0, FLOOR_Y - 12, ROOM_W, 12);
+  ctx.fillStyle = wainscotLine;
+  for (let x = 6; x < ROOM_W; x += 12) {
+    ctx.fillRect(x, FLOOR_Y - 10, 1, 9);
   }
   ctx.fillStyle = trimColor;
+  ctx.fillRect(0, FLOOR_Y - 12, ROOM_W, 1);
   ctx.fillRect(0, FLOOR_Y - 2, ROOM_W, 2);
 
-  // 2. 像素窗戶（依真實時間切換早／午／夕陽／星空）
-  const wx = 86;
+  // 2. 像素窗戶（隨時間變換清晨／藍天／橘紅夕陽／繁星月夜）
+  const wx = 98;
   const wy = 6;
-  const ww = 30;
-  const wh = 22;
-  ctx.fillStyle = st.dark ? "#3C4256" : "#BFA88B";
+  const ww = 34;
+  const wh = 24;
+  ctx.fillStyle = st.dark ? "#3A4056" : "#BCA384";
   ctx.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
   const sky =
     phase === "morning"
@@ -737,110 +840,188 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
         ? "#60A5FA"
         : phase === "sunset"
           ? "#F59E6C"
-          : "#17203A";
+          : "#141D36";
   ctx.fillStyle = sky;
   ctx.fillRect(wx, wy, ww, wh);
   if (phase === "night") {
     ctx.fillStyle = "#FEF08A";
-    ctx.fillRect(wx + 20, wy + 4, 4, 4);
+    ctx.fillRect(wx + 23, wy + 4, 5, 5);
     ctx.fillStyle = sky;
-    ctx.fillRect(wx + 22, wy + 4, 2, 2);
-    ctx.fillStyle = st.frameTick % 40 < 20 ? "#FFFBEB" : "#94A3B8";
-    ctx.fillRect(wx + 4, wy + 4, 1, 1);
-    ctx.fillRect(wx + 11, wy + 8, 1, 1);
-    ctx.fillRect(wx + 8, wy + 15, 1, 1);
-    ctx.fillRect(wx + 24, wy + 15, 1, 1);
+    ctx.fillRect(wx + 25, wy + 4, 3, 3);
+    ctx.fillStyle = st.frameTick % 44 < 22 ? "#FFFBEB" : "#94A3B8";
+    ctx.fillRect(wx + 5, wy + 5, 1, 1);
+    ctx.fillRect(wx + 13, wy + 9, 1, 1);
+    ctx.fillRect(wx + 8, wy + 17, 1, 1);
+    ctx.fillRect(wx + 27, wy + 16, 1, 1);
+    ctx.fillRect(wx + 19, wy + 19, 1, 1);
   } else {
     ctx.fillStyle = phase === "sunset" ? "#FDE047" : "#FEF9C3";
-    ctx.fillRect(wx + 21, wy + 3, 4, 4);
+    ctx.fillRect(wx + 24, wy + 4, 5, 5);
     ctx.fillStyle = phase === "sunset" ? "#FDE68A" : "#FFFFFF";
-    const drift = Math.floor((st.frameTick / 35) % 10);
-    ctx.fillRect(wx + 3 + drift, wy + 6, 7, 2);
-    ctx.fillRect(wx + 5 + drift, wy + 5, 3, 1);
+    const drift = Math.floor((st.frameTick / 38) % 10);
+    ctx.fillRect(wx + 4 + drift, wy + 7, 8, 2);
+    ctx.fillRect(wx + 6 + drift, wy + 6, 4, 1);
   }
-  ctx.fillStyle = st.dark ? "#4B526A" : "#D6C3A5";
+  // 窗格十字框與窗台
+  ctx.fillStyle = st.dark ? "#4C536E" : "#D6C3A5";
   ctx.fillRect(wx + ww / 2 - 1, wy, 2, wh);
   ctx.fillRect(wx, wy + wh / 2 - 1, ww, 2);
   ctx.fillRect(wx - 3, wy + wh + 2, ww + 6, 2);
-  // 窗台像素小多肉盆栽
+  // 窗台小盆栽與小花
   ctx.fillStyle = "#C26D4A";
-  ctx.fillRect(wx + 3, wy + wh - 2, 5, 4);
+  ctx.fillRect(wx + 4, wy + wh - 2, 5, 4);
   ctx.fillStyle = "#4ADE80";
-  ctx.fillRect(wx + 3, wy + wh - 5, 5, 3);
-  ctx.fillRect(wx + 4, wy + wh - 6, 3, 1);
+  ctx.fillRect(wx + 4, wy + wh - 5, 5, 3);
+  ctx.fillRect(wx + 5, wy + wh - 6, 3, 1);
+  ctx.fillStyle = "#F472B6";
+  ctx.fillRect(wx + 6, wy + wh - 6, 1, 1);
 
-  // 3. 左側像素小魚掛畫
-  ctx.fillStyle = st.dark ? "#383D52" : "#C8B192";
-  ctx.fillRect(10, 12, 20, 13);
-  ctx.fillStyle = st.dark ? "#2A2E3F" : "#FAF5EB";
-  ctx.fillRect(12, 14, 16, 9);
+  // 3. 左側像素壁掛層板（書本＋垂掛常春藤）與小魚掛畫
+  // 小層板
+  ctx.fillStyle = st.dark ? "#46425A" : "#BFA27E";
+  ctx.fillRect(8, 24, 34, 2);
+  ctx.fillStyle = st.dark ? "#333044" : "#9E8260";
+  ctx.fillRect(10, 26, 2, 2);
+  ctx.fillRect(38, 26, 2, 2);
+  // 層板上的彩色小書本
+  ctx.fillStyle = "#EF4444";
+  ctx.fillRect(10, 17, 3, 7);
   ctx.fillStyle = "#38BDF8";
-  ctx.fillRect(15, 17, 6, 3);
-  ctx.fillRect(17, 16, 2, 5);
-  ctx.fillRect(22, 16, 2, 5);
-  ctx.fillStyle = st.dark ? "#1E293B" : "#0F172A";
-  ctx.fillRect(16, 17, 1, 1);
+  ctx.fillRect(13, 18, 3, 6);
+  ctx.fillStyle = "#F59E0B";
+  ctx.fillRect(16, 16, 3, 8);
+  ctx.fillStyle = "#A78BFA";
+  ctx.fillRect(19, 19, 3, 5);
+  // 垂掛小盆栽（垂下來的像素綠葉藤蔓）
+  ctx.fillStyle = "#D97757";
+  ctx.fillRect(32, 20, 6, 4);
+  ctx.fillStyle = "#22C55E";
+  ctx.fillRect(31, 18, 8, 2);
+  ctx.fillRect(33, 17, 4, 1);
+  ctx.fillRect(37, 22, 2, 3);
+  ctx.fillRect(38, 25, 2, 3);
+  ctx.fillRect(37, 28, 2, 2);
+  ctx.fillStyle = "#4ADE80";
+  ctx.fillRect(32, 18, 2, 1);
+  ctx.fillRect(38, 26, 1, 1);
+
+  // 小魚相框
+  ctx.fillStyle = st.dark ? "#3D4258" : "#C4A882";
+  ctx.fillRect(54, 10, 22, 14);
+  ctx.fillStyle = st.dark ? "#262B3C" : "#FFFDF8";
+  ctx.fillRect(56, 12, 18, 10);
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillRect(60, 16, 7, 3);
+  ctx.fillRect(62, 15, 3, 5);
+  ctx.fillRect(68, 15, 2, 5);
+  ctx.fillStyle = st.dark ? "#0F172A" : "#1E293B";
+  ctx.fillRect(61, 16, 1, 1);
 
   // 4. 木紋地板
-  ctx.fillStyle = st.dark ? "#2A242B" : "#DFC7A7";
+  ctx.fillStyle = st.dark ? "#29222A" : "#DFC5A2";
   ctx.fillRect(0, FLOOR_Y, ROOM_W, ROOM_H - FLOOR_Y);
-  ctx.fillStyle = st.dark ? "#221D23" : "#D1B590";
-  for (let y = FLOOR_Y + 5; y < ROOM_H; y += 5) {
+  ctx.fillStyle = st.dark ? "#201A21" : "#D0B28B";
+  for (let y = FLOOR_Y + 6; y < ROOM_H; y += 6) {
     ctx.fillRect(0, y, ROOM_W, 1);
   }
   for (let x = 14; x < ROOM_W; x += 28) {
-    ctx.fillRect(x, FLOOR_Y, 1, 5);
-    ctx.fillRect(x + 14, FLOOR_Y + 5, 1, 5);
-    ctx.fillRect(x + 6, FLOOR_Y + 10, 1, 5);
+    ctx.fillRect(x, FLOOR_Y, 1, 6);
+    ctx.fillRect(x + 14, FLOOR_Y + 6, 1, 6);
+    ctx.fillRect(x + 6, FLOOR_Y + 12, 1, 6);
+    ctx.fillRect(x + 20, FLOOR_Y + 18, 1, 6);
   }
 
-  // 5. 溫馨編織地墊
-  const rugX = 32;
-  const rugY = FLOOR_Y + 4;
-  const rugW = 68;
-  const rugH = 13;
-  ctx.fillStyle = st.dark ? "#3B3147" : "#E8B9A6";
+  // 5. 柔和斜射窗光（白天暖陽 / 夜晚微月光）
+  ctx.save();
+  ctx.fillStyle =
+    phase === "night"
+      ? "rgba(147, 197, 253, 0.07)"
+      : phase === "sunset"
+        ? "rgba(251, 146, 60, 0.12)"
+        : "rgba(254, 243, 199, 0.16)";
+  ctx.beginPath();
+  ctx.moveTo(wx, wy + wh + 2);
+  ctx.lineTo(wx + ww, wy + wh + 2);
+  ctx.lineTo(wx + ww - 20, ROOM_H);
+  ctx.lineTo(wx - 28, ROOM_H);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // 6. 溫馨編織地墊與毛絨小坐墊
+  const rugX = 36;
+  const rugY = FLOOR_Y + 5;
+  const rugW = 76;
+  const rugH = 15;
+  ctx.fillStyle = st.dark ? "#3D324A" : "#E8B7A3";
   ctx.fillRect(rugX, rugY, rugW, rugH);
-  ctx.fillStyle = st.dark ? "#4F4060" : "#F3D3C4";
+  ctx.fillStyle = st.dark ? "#524264" : "#F5D7C8";
   ctx.fillRect(rugX + 2, rugY + 2, rugW - 4, rugH - 4);
-  ctx.fillStyle = st.dark ? "#6A5380" : "#E2A48E";
+  ctx.fillStyle = st.dark ? "#6D5685" : "#E09E86";
   ctx.fillRect(rugX + 4, rugY + 3, rugW - 8, 1);
   ctx.fillRect(rugX + 4, rugY + rugH - 4, rugW - 8, 1);
-
-  // 6. 像素貓碗（放在地墊左側）
-  const bx = 9;
-  const by = FLOOR_Y + 9;
-  ctx.fillStyle = "#261C2C";
-  ctx.fillRect(bx - 1, by + 1, 14, 6);
-  ctx.fillStyle = "#38BDF8";
-  ctx.fillRect(bx, by + 2, 12, 4);
-  ctx.fillStyle = "#7DD3FC";
-  ctx.fillRect(bx + 1, by + 2, 10, 1);
-  if (st.bowlFilled) {
-    ctx.fillStyle = "#F97316";
-    ctx.fillRect(bx + 2, by, 8, 2);
-    ctx.fillStyle = "#FDBA74";
-    ctx.fillRect(bx + 3, by - 1, 6, 1);
-    ctx.fillStyle = "#FB7185";
-    ctx.fillRect(bx + 4, by, 3, 1);
-  } else {
-    ctx.fillStyle = "#1E293B";
-    ctx.fillRect(bx + 2, by + 1, 8, 1);
+  // 地墊兩側小流蘇
+  ctx.fillStyle = st.dark ? "#826C9B" : "#FFF5EB";
+  for (let fy = rugY + 1; fy < rugY + rugH; fy += 3) {
+    ctx.fillRect(rugX - 2, fy, 2, 1);
+    ctx.fillRect(rugX + rugW, fy, 2, 1);
   }
 
-  // 7. 貓咪落地陰影（CAT_SPRITES 預設頭在左、尾在右，所以 facingLeft=true 時不翻轉，向右時水平翻轉）
+  // 右下角像素毛線球小玩具
+  const yx = 124;
+  const yy = FLOOR_Y + 13;
+  ctx.fillStyle = "#261C2C";
+  ctx.fillRect(yx, yy - 1, 6, 7);
+  ctx.fillRect(yx - 1, yy, 8, 5);
+  ctx.fillStyle = "#F472B6";
+  ctx.fillRect(yx, yy, 6, 5);
+  ctx.fillStyle = "#FBCFE8";
+  ctx.fillRect(yx + 1, yy + 1, 3, 1);
+  ctx.fillRect(yx + 2, yy + 3, 3, 1);
+  ctx.fillStyle = "#EC4899";
+  ctx.fillRect(yx + 6, yy + 4, 4, 1);
+  ctx.fillRect(yx + 9, yy + 3, 2, 1);
+
+  // 7. 像素貓碗（放在地墊左側，正面有小魚標誌）
+  const bx = 9;
+  const by = FLOOR_Y + 11;
+  ctx.fillStyle = "#261C2C";
+  ctx.fillRect(bx - 1, by + 1, 16, 7);
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillRect(bx, by + 2, 14, 5);
+  ctx.fillStyle = "#7DD3FC";
+  ctx.fillRect(bx + 1, by + 2, 12, 1);
+  ctx.fillStyle = "#0284C7";
+  ctx.fillRect(bx, by + 6, 14, 1);
+  // 碗身白色小魚圖樣
+  ctx.fillStyle = "#E0F2FE";
+  ctx.fillRect(bx + 5, by + 4, 4, 1);
+  ctx.fillRect(bx + 9, by + 3, 1, 3);
+  if (st.bowlFilled) {
+    ctx.fillStyle = "#F97316";
+    ctx.fillRect(bx + 2, by, 10, 2);
+    ctx.fillStyle = "#FDBA74";
+    ctx.fillRect(bx + 4, by - 1, 6, 1);
+    ctx.fillStyle = "#FB7185";
+    ctx.fillRect(bx + 5, by, 4, 1);
+  } else {
+    ctx.fillStyle = "#1E293B";
+    ctx.fillRect(bx + 2, by + 1, 10, 1);
+  }
+
+  // 8. 貓咪落地陰影（CAT_SPRITES 預設頭在左，facingLeft=true 時不翻轉，向右時水平翻轉）
   const palette = getCoatPalette(st.coat);
   const sprite = CAT_SPRITES[st.pose];
   const flipX = !st.facingLeft;
-  const shadowW = st.pose === "sleep1" || st.pose === "sleep2" ? 15 : 13;
+  const shadowW = st.pose.startsWith("walk") || st.pose.startsWith("sleep") ? 20 : 16;
   ctx.fillStyle = st.dark ? "rgba(0,0,0,0.34)" : "rgba(70,45,30,0.18)";
   ctx.fillRect(Math.round(st.catX + (SPRITE_W - shadowW) / 2), Math.round(st.catY + SPRITE_H - 2), shadowW, 2);
 
-  // 8. 繪製貓咪與配件
+  // 9. 繪製四足像素貓咪與配件
   drawSprite(ctx, sprite, palette, st.catX, st.catY, flipX);
   drawAccessory(ctx, st.accessory, st.pose, st.catX, st.catY, flipX);
 
-  // 9. 逗貓棒（逗貓模式開啟時跟隨滑鼠）
+  // 10. 逗貓棒（逗貓模式開啟時跟隨滑鼠）
   if (st.teasing) {
     const tx = Math.round(st.wandX);
     const ty = Math.round(st.wandY);
@@ -848,7 +1029,7 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
     ctx.strokeStyle = "#FDE68A";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(tx + 12, ty - 12);
+    ctx.moveTo(tx + 14, ty - 14);
     ctx.lineTo(tx + 2, ty - 2);
     ctx.stroke();
     ctx.strokeStyle = "rgba(255,255,255,0.65)";
@@ -864,7 +1045,7 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
     ctx.fillRect(tx + sway + 1, ty + 3, 2, 2);
   }
 
-  // 10. 純像素粒子（愛心 / 星星 / Zzz）
+  // 11. 純像素粒子（愛心 / 星星 / Zzz）
   for (const p of st.particles) {
     const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
     ctx.save();
