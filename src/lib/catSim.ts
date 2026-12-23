@@ -5,7 +5,7 @@
  *   所以重新打開不會因為離開太久就立刻睡著。
  * - stepCat 只回報發生了什麼事 (SimEvent)，台詞、經驗值與粒子由畫面元件處理。
  */
-import { FLOOR_Y, ROOM_W } from "./room.ts";
+import { BOWL_CX, FLOOR_Y, ROOM_W } from "./room.ts";
 
 export type PetZone = "head" | "chin" | "back" | "belly";
 
@@ -85,7 +85,10 @@ export interface CatSim {
 
 /** catX 到貓身體中央的距離 */
 export const HALF_W = 26;
-export const BOWL_EAT_X = 14;
+/** 吃飯時嘴巴在身體中央左方約 10 像素，停在這裡剛好對準碗的中心 */
+export const BOWL_EAT_X = BOWL_CX + 10 - HALF_W;
+/** 討食時坐在碗旁邊 */
+const BOWL_BEG_X = 28;
 export const HUNGRY_AT = 35;
 export const LONELY_AT = 30;
 export const HAPPY_AT = 80;
@@ -182,9 +185,9 @@ export function greetCat(s: CatSim, awayMs: number | null, hunger: number): Gree
   s.cursor = null;
   if (isEating(s)) return "none";
   if (hunger <= HUNGRY_AT) {
-    s.catX = clampX(BOWL_EAT_X + 44);
+    s.catX = clampX(BOWL_BEG_X + 30);
     s.facingLeft = true;
-    walkTo(s, BOWL_EAT_X + 14, SPEED_TROT, [{ mode: "beg", ms: 5_000 }]);
+    walkTo(s, BOWL_BEG_X, SPEED_TROT, [{ mode: "beg", ms: 5_000 }]);
     return "hungry";
   }
   if (awayMs !== null && awayMs < 60_000) {
@@ -329,7 +332,7 @@ export function stepCat(s: CatSim, dt: number, ctx: SimContext, rng: () => numbe
     if (s.t >= s.until) {
       s.bowlFilled = false;
       s.lastInteract = s.t;
-      enter(s, "happy", 1_100);
+      walkTo(s, BOWL_BEG_X, SPEED_TROT, [{ mode: "happy", ms: 1_100 }]); // 退到碗旁邊，坐下時才不會被碗擋住
       ev.push({ type: "eat_done" });
     }
     return ev;
@@ -431,7 +434,7 @@ export function stepCat(s: CatSim, dt: number, ctx: SimContext, rng: () => numbe
   } else if (s.t >= s.until) {
     const roll = rng();
     if (ctx.hunger <= HUNGRY_AT && roll < 0.6) {
-      walkTo(s, BOWL_EAT_X + 14, SPEED_STROLL, [{ mode: "beg", ms: 4_200 }]);
+      walkTo(s, BOWL_BEG_X, SPEED_STROLL, [{ mode: "beg", ms: 4_200 }]);
     } else if (ctx.mood <= LONELY_AT && roll < 0.6) {
       enter(s, "beg", 3_200);
       ev.push({ type: "beg", why: "lonely" });

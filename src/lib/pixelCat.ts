@@ -5,7 +5,7 @@
  */
 
 import { GRID_H, GRID_W, ORIGIN_X, ORIGIN_Y, SCALE, catColorTable, type AccessoryId, type CatGrid, type CoatId } from "./catRig.ts";
-import { FLOOR_Y, ROOM_H, ROOM_W } from "./room.ts";
+import { BOWL_CX, BOWL_RIM_Y, FLOOR_Y, ROOM_H, ROOM_W } from "./room.ts";
 
 export { FLOOR_Y, ROOM_H, ROOM_W, type AccessoryId, type CoatId };
 export type TimePhase = "morning" | "day" | "sunset" | "night";
@@ -227,6 +227,8 @@ export interface RoomRenderState {
   wandX: number;
   wandY: number;
   bowlFilled: boolean;
+  /** 這一餐吃掉的比例 0..1 */
+  eaten: number;
   dark: boolean;
   hour: number;
   frameTick: number;
@@ -502,31 +504,16 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
   ctx.fillRect(yx + 9, yy + 6, 5, 1);
   ctx.fillRect(yx + 13, yy + 5, 3, 1);
 
-  // 7. 像素陶瓷貓碗（左側，正面小魚標誌＋滿出來的鮭魚罐頭）
-  const bx = 10;
-  const by = FLOOR_Y + 17;
-  ctx.fillStyle = "#261C2C";
-  ctx.fillRect(bx - 1, by + 2, 22, 10);
-  ctx.fillStyle = "#38BDF8";
-  ctx.fillRect(bx, by + 3, 20, 8);
-  ctx.fillStyle = "#7DD3FC";
-  ctx.fillRect(bx + 1, by + 3, 18, 2);
-  ctx.fillStyle = "#0284C7";
-  ctx.fillRect(bx, by + 9, 20, 2);
-  // 白色小魚圖樣
-  ctx.fillStyle = "#E0F2FE";
-  ctx.fillRect(bx + 7, by + 6, 5, 2);
-  ctx.fillRect(bx + 12, by + 5, 2, 4);
-  if (st.bowlFilled) {
+  // 7. 碗裡的罐頭先畫，碗身在貓之後才畫：低頭吃時臉會埋進碗裡
+  const bx = BOWL_CX - 10;
+  const by = BOWL_RIM_Y;
+  if (st.bowlFilled && st.eaten === 0) {
     ctx.fillStyle = "#F97316";
-    ctx.fillRect(bx + 3, by, 14, 3);
+    ctx.fillRect(bx + 3, by - 2, 14, 3);
     ctx.fillStyle = "#FDBA74";
-    ctx.fillRect(bx + 5, by - 1, 10, 2);
+    ctx.fillRect(bx + 5, by - 3, 10, 2);
     ctx.fillStyle = "#FB7185";
-    ctx.fillRect(bx + 7, by, 6, 1);
-  } else {
-    ctx.fillStyle = "#1E293B";
-    ctx.fillRect(bx + 3, by + 2, 14, 1);
+    ctx.fillRect(bx + 7, by - 2, 6, 1);
   }
 
   // 8. 貓咪落地柔和陰影；跳起來時縮小
@@ -540,6 +527,26 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
 
   // 9. 貓咪與配件
   drawCat(ctx, st);
+
+  // 像素陶瓷貓碗（左側，正面小魚標誌），擺在貓的前方；前緣露出的罐頭會越吃越少
+  if (st.bowlFilled) {
+    const w = Math.round(16 * (1 - st.eaten * 0.75) / 2) * 2;
+    ctx.fillStyle = "#F97316";
+    ctx.fillRect(bx + 10 - w / 2, by - 1, w, 1);
+    ctx.fillStyle = "#FDBA74";
+    ctx.fillRect(bx + 12 - w / 2, by - 2, w - 4, 1);
+  }
+  ctx.fillStyle = "#261C2C";
+  ctx.fillRect(bx - 1, by, 22, 10);
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillRect(bx, by + 1, 20, 8);
+  ctx.fillStyle = "#7DD3FC";
+  ctx.fillRect(bx + 1, by + 1, 18, 2);
+  ctx.fillStyle = "#0284C7";
+  ctx.fillRect(bx, by + 7, 20, 2);
+  ctx.fillStyle = "#E0F2FE";
+  ctx.fillRect(bx + 7, by + 4, 5, 2);
+  ctx.fillRect(bx + 12, by + 3, 2, 4);
 
   // 10. 逗貓棒（逗貓模式開啟時跟隨滑鼠）
   if (st.teasing) {

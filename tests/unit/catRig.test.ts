@@ -1,11 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BELLY, BOW, COAT_COLORS, CROUCH, EAT, GRID_H, GRID_W, LEAP, M, ORIGIN_Y, SCALE, SIT, SLEEP, STAND,
+  BELLY, BOW, COAT_COLORS, CROUCH, EAT, GRID_H, GRID_W, LEAP, M, ORIGIN_X, ORIGIN_Y, SCALE, SIT, SLEEP, STAND,
   catColorTable, rasterCat, type CoatId, type Rig,
 } from "../../src/lib/catRig.ts";
 import { GROUND_Y, createCatAnim, headAt, hitZone, renderAnim, updateAnim } from "../../src/lib/catAnim.ts";
-import { HALF_W, createCatSim, moveCursor, pokeRoom, stepCat, strokeStart, type CatSim } from "../../src/lib/catSim.ts";
+import { HALF_W, createCatSim, feedCat, moveCursor, pokeRoom, stepCat, strokeStart, type CatSim } from "../../src/lib/catSim.ts";
+import { BOWL_CX, BOWL_RIM_Y } from "../../src/lib/room.ts";
 
 const POSES: Record<string, Rig> = { SIT, STAND, EAT, BOW, CROUCH, LEAP, SLEEP, BELLY };
 const COATS = Object.keys(COAT_COLORS) as CoatId[];
@@ -136,5 +137,19 @@ describe("catRig", () => {
     for (let i = 0; i < 20; i++) { stepCat(s, 16, CALM, () => 0.9); updateAnim(a, s, 16, false); renderAnim(a, s, "calico", "bow"); }
     assert.equal(a.grid.mat, mat);
     assert.equal(a.grid.part, part);
+  });
+
+  it("puts the mouth over the middle of the bowl while eating", () => {
+    const s = createCatSim();
+    const a = createCatAnim(s);
+    feedCat(s);
+    for (let i = 0; i < 3_000 && s.mode !== "eat"; i++) { stepCat(s, 16, CALM, () => 0.9); updateAnim(a, s, 16, false); }
+    assert.equal(s.mode, "eat");
+    for (let i = 0; i < 60; i++) { stepCat(s, 16, CALM, () => 0.9); updateAnim(a, s, 16, false); }
+    const { mat } = renderAnim(a, s, "orange", "none");
+    const k = mat.lastIndexOf(M.pink); // 最低的粉紅色是舌頭
+    const x = s.catX + HALF_W + ((k % GRID_W) - ORIGIN_X) / SCALE, y = GROUND_Y + (Math.floor(k / GRID_W) - ORIGIN_Y) / SCALE;
+    assert.ok(Math.abs(x - BOWL_CX) <= 2, `mouth x ${x}`);
+    assert.ok(y > BOWL_RIM_Y, `mouth y ${y}`);
   });
 });

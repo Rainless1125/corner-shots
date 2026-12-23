@@ -369,6 +369,7 @@ export function PixelCat({ active, onToast, onInputFocus }: Props) {
             wandX: s.wandX,
             wandY: s.wandY,
             bowlFilled: s.bowlFilled,
+            eaten: s.mode === "eat" ? Math.min(1, (s.t - s.since) / (s.until - s.since)) : 0,
             dark,
             hour: new Date().getHours(),
             frameTick: Math.floor(s.t / (1000 / 60)),

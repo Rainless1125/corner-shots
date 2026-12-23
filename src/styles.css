@@ -1102,7 +1102,8 @@ header .tabs button { flex: 1; }
   display: block; width: 100%; aspect-ratio: 2 / 1;
   cursor: default; user-select: none; touch-action: none;
 }
-.cat-stage-wrap.is-teasing .cat-canvas { cursor: crosshair; }
+/* 逗貓棒本身就是游標，不再疊上系統鼠標 */
+.cat-stage-wrap.is-teasing .cat-canvas { cursor: none; }
 
 .cat-float {
   position: absolute; top: 46%; z-index: 4; transform: translateX(-50%);

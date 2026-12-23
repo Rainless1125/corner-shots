@@ -222,4 +222,16 @@ test.describe("工具分頁：療癒貓咪（像素風）", () => {
     await page.waitForTimeout(100);
     expect(await drawn()).toBe(0);
   });
+
+  test("逗貓時隱藏系統鼠標,收起後恢復", async ({ app, page }) => {
+    await app.open({ tab: "tools" });
+    await app.show("button");
+    await page.getByRole("tab", { name: "療癒貓咪" }).click();
+    const canvas = page.locator(".cat-canvas");
+    await page.getByRole("button", { name: "逗貓棒" }).click();
+    await canvas.hover();
+    await expect(canvas).toHaveCSS("cursor", "none");
+    await page.getByRole("button", { name: "收起逗貓棒" }).click();
+    await expect(canvas).not.toHaveCSS("cursor", "none");
+  });
 });
