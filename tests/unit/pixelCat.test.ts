@@ -2,12 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   ACCESSORIES,
-  CAT_SPRITES,
   COAT_PALETTES,
-  FLOOR_ROW,
-  SPRITE_H,
-  SPRITE_W,
-  WALK_CYCLE,
   catTitle,
   formatCompanionTime,
   formatCountdown,
@@ -16,33 +11,7 @@ import {
   timeOfDayPhase,
 } from "../../src/lib/pixelCat.ts";
 
-const VALID_CHARS = new Set([".", "o", "b", "s", "l", "p", "q", "k", "e", "w"]);
-
 describe("pixelCat", () => {
-  it("keeps every 52x38 pixel sprite pose at exact dimensions with valid palette codes", () => {
-    const poses = Object.entries(CAT_SPRITES);
-    assert.ok(poses.length >= 17);
-    for (const [pose, rows] of poses) {
-      assert.equal(rows.length, SPRITE_H, `${pose} height must be ${SPRITE_H}`);
-      for (let r = 0; r < rows.length; r++) {
-        assert.equal(rows[r].length, SPRITE_W, `${pose} row ${r} width must be ${SPRITE_W}`);
-        for (const ch of rows[r]) {
-          assert.ok(VALID_CHARS.has(ch), `${pose} row ${r} has invalid pixel code "${ch}"`);
-        }
-      }
-    }
-    assert.equal(WALK_CYCLE.length, 4);
-    for (const pose of WALK_CYCLE) {
-      assert.ok(
-        [...CAT_SPRITES[pose][FLOOR_ROW]].some((c) => c !== "."),
-        `${pose} must keep weight-bearing paws grounded on floor row ${FLOOR_ROW}`,
-      );
-    }
-    // 閉眼眨眼不可殘留張眼瞳孔 'e'，且閉眼列左右對稱
-    const blinkText = CAT_SPRITES.blink.join("");
-    assert.equal(blinkText.includes("e"), false, "blink must not contain open-eye pupil pixels");
-  });
-
   it("provides unique coat palettes and ascending accessory unlock levels", () => {
     const coatIds = new Set(COAT_PALETTES.map((c) => c.id));
     assert.equal(coatIds.size, COAT_PALETTES.length);

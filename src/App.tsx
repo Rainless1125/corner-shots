@@ -388,10 +388,11 @@ export default function App() {
   }, [tab, data, total, clips, files, shortcuts, notes, q]);
 
   // 搜尋框需要鍵盤:暫時允許取得焦點,並暫停自動收起
-  const searchFocus = (on: boolean) => {
+  // 固定同一個函式：子元件會把它放進 effect 相依，每次重繪都換新會讓貓咪重新載入、輸入框失去焦點狀態
+  const searchFocus = useCallback((on: boolean) => {
     invoke("set_popup_focusable", { focusable: on });
     invoke("set_popup_hold", { hold: on });
-  };
+  }, []);
 
   let index = 0;
   return (

@@ -1,38 +1,19 @@
 /**
- * 「療癒貓咪」16-bit 像素風繪製引擎、6 款花色、5 款精細配件、192×96 溫馨房間與純工具函式。
+ * 「療癒貓咪」房間繪製、花色與配件清單、台詞與純工具函式。貓本身由 catRig.ts 的骨架產生。
  *
- * 全部以純資料與 Canvas 2D 像素方格繪製（零外部圖片與網路資源），
- * 採 192×96 邏輯畫布對應 384×192 顯示區（精準 2× 整數像素倍率），確保深淺主題皆清晰銳利。
+ * 全部以 Canvas 2D 像素方格繪製（零外部圖片與網路資源），邏輯畫布 192×96。
  */
 
-import {
-  CAT_SPRITES,
-  FLOOR_ROW,
-  SPRITE_H,
-  SPRITE_W,
-  WALK_CYCLE,
-  type CatPose,
-} from "./catSprites.ts";
+import { GRID_H, GRID_W, ORIGIN_X, ORIGIN_Y, SCALE, catColorTable, type AccessoryId, type CatGrid, type CoatId } from "./catRig.ts";
+import { BOWL_CX, BOWL_RIM_Y, FLOOR_Y, ROOM_H, ROOM_W } from "./room.ts";
 
-export { CAT_SPRITES, FLOOR_ROW, SPRITE_H, SPRITE_W, WALK_CYCLE, type CatPose };
-
-export type CoatId = "orange" | "calico" | "tuxedo" | "tabby" | "white" | "black";
-export type AccessoryId = "none" | "bell" | "bow" | "scarf" | "glasses" | "crown";
+export { FLOOR_Y, ROOM_H, ROOM_W, type AccessoryId, type CoatId };
 export type TimePhase = "morning" | "day" | "sunset" | "night";
 
 export interface CoatPalette {
   id: CoatId;
   label: string;
   swatch: string;
-  outline: string;
-  base: string;
-  shadow: string;
-  light: string;
-  patch: string;
-  patch2: string;
-  pink: string;
-  eye: string;
-  white: string;
 }
 
 export interface AccessoryDef {
@@ -45,86 +26,32 @@ export const COAT_PALETTES: readonly CoatPalette[] = [
   {
     id: "orange",
     label: "橘貓",
-    swatch: "#F3B364",
-    outline: "#4A2B1D",
-    base: "#F3B364",
-    shadow: "#DE9048",
-    light: "#FCECD5",
-    patch: "#C26C2F",
-    patch2: "#B25E26",
-    pink: "#F29CA3",
-    eye: "#261816",
-    white: "#FFFFFF",
+    swatch: "#F2A23F",
   },
   {
     id: "calico",
     label: "三花",
     swatch: "#EE8B3B",
-    outline: "#382A30",
-    base: "#FAF5EE",
-    shadow: "#E0D6CA",
-    light: "#FFFFFF",
-    patch: "#EE8B3B",
-    patch2: "#484454",
-    pink: "#F69AA8",
-    eye: "#261C22",
-    white: "#FFFFFF",
   },
   {
     id: "tuxedo",
     label: "賓士",
     swatch: "#3A3E50",
-    outline: "#161722",
-    base: "#3A3E50",
-    shadow: "#282B3A",
-    light: "#F6F8FC",
-    patch: "#2E3142",
-    patch2: "#2E3142",
-    pink: "#F496A8",
-    eye: "#F5A81C",
-    white: "#FFFFFF",
   },
   {
     id: "tabby",
     label: "虎斑",
     swatch: "#ADB6C6",
-    outline: "#252A36",
-    base: "#ADB6C6",
-    shadow: "#858FA3",
-    light: "#F1F5FA",
-    patch: "#525B6E",
-    patch2: "#606A7E",
-    pink: "#F599AB",
-    eye: "#22C55E",
-    white: "#FFFFFF",
   },
   {
     id: "white",
     label: "白貓",
     swatch: "#F5F8FC",
-    outline: "#3C4356",
-    base: "#F8FBFE",
-    shadow: "#D8E1F0",
-    light: "#FFFFFF",
-    patch: "#E7EDF7",
-    patch2: "#E7EDF7",
-    pink: "#FCA4B6",
-    eye: "#0EA5E9",
-    white: "#FFFFFF",
   },
   {
     id: "black",
     label: "黑貓",
     swatch: "#2E3140",
-    outline: "#101018",
-    base: "#2E3140",
-    shadow: "#1E202C",
-    light: "#44485E",
-    patch: "#242735",
-    patch2: "#242735",
-    pink: "#E68298",
-    eye: "#FACC15",
-    white: "#FFFBEB",
   },
 ];
 
@@ -178,7 +105,10 @@ export function timeOfDayPhase(hour: number): TimePhase {
   return "night";
 }
 
-export type DialogueKind = "pet" | "feed" | "play" | "wake" | "levelup" | "reward" | "idle" | "hungry";
+export type DialogueKind = 
+  | "pet" | "chin" | "back" | "belly" | "swat" | "eating"
+  | "feed" | "smell" | "play" | "miss"
+  | "wake" | "greet" | "levelup" | "reward" | "idle" | "hungry" | "lonely";
 
 const DIALOGUES: Record<DialogueKind, readonly string[]> = {
   pet: [
@@ -187,6 +117,46 @@ const DIALOGUES: Record<DialogueKind, readonly string[]> = {
     "再多摸兩下嘛～",
     "給你充個電，繼續加油喵！",
     "喵嗚～手手好溫暖～",
+  ],
+  chin: [
+    "對對對…就是那裡喵～",
+    "下巴再抓一下下嘛～",
+    "呼嚕呼嚕呼嚕…",
+  ],
+  back: [
+    "屁股自己翹起來了喵！",
+    "順著毛摸，很懂喔～",
+  ],
+  belly: [
+    "只給你摸一下下喔～",
+    "肚肚軟軟的吧喵～",
+    "本喵今天很信任你！",
+  ],
+  swat: [
+    "好了好了，摸太久了啦！",
+    "啪！肚肚額度用完了喵～",
+  ],
+  eating: [
+    "先讓我吃完嘛喵～",
+    "嚼嚼嚼…等等再摸～",
+  ],
+  smell: [
+    "罐罐！罐罐！",
+    "是開罐頭的聲音！",
+  ],
+  miss: [
+    "咦？跑去哪了？",
+    "差一點點喵！",
+    "剛剛那是熱身啦！",
+  ],
+  greet: [
+    "你回來啦喵！",
+    "等你好久了喵～",
+    "來了來了～今天也一起加油！",
+  ],
+  lonely: [
+    "陪我玩一下嘛…",
+    "摸摸我好不好喵？",
   ],
   feed: [
     "嗷嗚嗷嗚！最愛魚罐頭了！",
@@ -245,217 +215,68 @@ export interface PixelParticle {
 
 export interface RoomRenderState {
   coat: CoatId;
-  accessory: AccessoryId;
-  pose: CatPose;
+  grid: CatGrid;
+  /** 身體中央的 x 與腳底的 y（房間座標，可為小數） */
   catX: number;
-  catY: number;
-  facingLeft: boolean;
+  groundY: number;
+  /** 影子寬度與離地高度 */
+  shadowW: number;
+  shadowDx: number;
+  lift: number;
   teasing: boolean;
   wandX: number;
   wandY: number;
   bowlFilled: boolean;
+  /** 這一餐吃掉的比例 0..1 */
+  eaten: number;
   dark: boolean;
   hour: number;
   frameTick: number;
   particles: readonly PixelParticle[];
 }
 
-/** 畫布邏輯像素解析度（192×96，精準 2× 整數倍率對應 384×192 顯示尺寸） */
-export const ROOM_W = 192;
-export const ROOM_H = 96;
-export const FLOOR_Y = 62;
+interface CatSheet {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  img: ImageData;
+  px: Uint32Array;
+}
+let sheet: CatSheet | null = null;
+const colorTable = new Uint32Array(64);
+let colorCoat: CoatId | null = null;
 
-interface HeadAnchor {
-  cx: number;
-  crownY: number;
-  eyeY: number;
-  neckY: number;
-  side: boolean;
+function rgbaTable(coat: CoatId): Uint32Array {
+  if (colorCoat !== coat) {
+    colorCoat = coat;
+    colorTable.fill(0);
+    catColorTable(coat).forEach((hex, i) => {
+      if (!hex) return;
+      const n = parseInt(hex.slice(1), 16);
+      colorTable[i] = (0xff000000 | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0;
+    });
+  }
+  return colorTable;
 }
 
-/** 每個動作的頭部與頸部精準錨點（支援正面／側面兩種配件視角） */
-const HEAD_ANCHOR: Record<CatPose, HeadAnchor> = {
-  sit1: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
-  sit2: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
-  blink: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
-  groom1: { cx: 19, crownY: 4, eyeY: 12, neckY: 20, side: false },
-  groom2: { cx: 18, crownY: 4, eyeY: 12, neckY: 20, side: false },
-  walk1: { cx: 11, crownY: 6, eyeY: 15, neckY: 22, side: true },
-  walk2: { cx: 11, crownY: 7, eyeY: 15, neckY: 22, side: true },
-  walk3: { cx: 11, crownY: 5, eyeY: 14, neckY: 21, side: true },
-  walk4: { cx: 11, crownY: 7, eyeY: 15, neckY: 22, side: true },
-  happy1: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
-  happy2: { cx: 22, crownY: 1, eyeY: 11, neckY: 19, side: false },
-  eat1: { cx: 10, crownY: 11, eyeY: 20, neckY: 26, side: true },
-  eat2: { cx: 10, crownY: 12, eyeY: 21, neckY: 27, side: true },
-  play1: { cx: 19, crownY: 15, eyeY: 23, neckY: 28, side: false },
-  play2: { cx: 13, crownY: 4, eyeY: 13, neckY: 20, side: false },
-  sleep1: { cx: 17, crownY: 17, eyeY: 25, neckY: 31, side: false },
-  sleep2: { cx: 17, crownY: 17, eyeY: 25, neckY: 31, side: false },
-};
-
-function drawSprite(
-  ctx: CanvasRenderingContext2D,
-  sprite: readonly string[],
-  palette: CoatPalette,
-  x: number,
-  y: number,
-  flipX: boolean,
-) {
-  const colorMap: Record<string, string> = {
-    o: palette.outline,
-    b: palette.base,
-    s: palette.shadow,
-    l: palette.light,
-    p: palette.patch,
-    q: palette.patch2,
-    k: palette.pink,
-    e: palette.eye,
-    w: palette.white,
-  };
-  const rx = Math.round(x);
-  const ry = Math.round(y);
-  for (let row = 0; row < sprite.length; row++) {
-    const line = sprite[row];
-    for (let col = 0; col < line.length; col++) {
-      const ch = line[col];
-      if (ch === ".") continue;
-      const color = colorMap[ch];
-      if (!color) continue;
-      const dx = flipX ? SPRITE_W - 1 - col : col;
-      ctx.fillStyle = color;
-      ctx.fillRect(rx + dx, ry + row, 1, 1);
-    }
-  }
+function catSheet(): CatSheet | null {
+  if (sheet) return sheet;
+  const canvas = Object.assign(document.createElement("canvas"), { width: GRID_W, height: GRID_H });
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const img = ctx.createImageData(GRID_W, GRID_H);
+  sheet = { canvas, ctx, img, px: new Uint32Array(img.data.buffer) };
+  return sheet;
 }
 
-function drawAccessory(
-  ctx: CanvasRenderingContext2D,
-  acc: AccessoryId,
-  pose: CatPose,
-  x: number,
-  y: number,
-  flipX: boolean,
-) {
-  if (acc === "none") return;
-  const rx = Math.round(x);
-  const ry = Math.round(y);
-  const { cx, crownY, eyeY, neckY, side } = HEAD_ANCHOR[pose];
-  const put = (col: number, row: number, color: string) => {
-    if (col < 0 || col >= SPRITE_W || row < 0 || row >= SPRITE_H) return;
-    const px = flipX ? SPRITE_W - 1 - col : col;
-    ctx.fillStyle = color;
-    ctx.fillRect(rx + px, ry + row, 1, 1);
-  };
-
-  if (acc === "crown") {
-    const gold = "#FACC15";
-    const hi = "#FEF08A";
-    const shade = "#CA8A04";
-    const gem = "#EF4444";
-    const gem2 = "#38BDF8";
-    for (const dx of [-4, 0, 4]) put(cx + dx, crownY, hi);
-    for (const dx of [-4, -3, -1, 0, 1, 3, 4]) put(cx + dx, crownY + 1, gold);
-    for (let dx = -4; dx <= 4; dx++) {
-      put(cx + dx, crownY + 2, gold);
-      put(cx + dx, crownY + 3, shade);
-    }
-    put(cx, crownY + 2, gem);
-    put(cx - 2, crownY + 2, gem2);
-    put(cx + 2, crownY + 2, gem2);
-    return;
-  }
-
-  if (acc === "glasses") {
-    const frame = "#111827";
-    const lens = "#1E293B";
-    const glare = "#93C5FD";
-    if (side) {
-      for (let dx = -6; dx <= 3; dx++) put(cx + dx, eyeY - 1, frame);
-      for (const dx of [-5, -4, -3, -2]) {
-        put(cx + dx, eyeY, lens);
-        put(cx + dx, eyeY + 1, lens);
-      }
-      put(cx - 4, eyeY, glare);
-      put(cx - 3, eyeY, glare);
-      for (const dx of [-6, -1]) {
-        put(cx + dx, eyeY, frame);
-        put(cx + dx, eyeY + 1, frame);
-      }
-      for (let dx = -5; dx <= -2; dx++) put(cx + dx, eyeY + 2, frame);
-    } else {
-      for (let dx = -6; dx <= 6; dx++) put(cx + dx, eyeY - 1, frame);
-      for (const lx of [-5, -4, -3, 3, 4, 5]) {
-        put(cx + lx, eyeY, lens);
-        put(cx + lx, eyeY + 1, lens);
-      }
-      put(cx - 5, eyeY, glare);
-      put(cx + 3, eyeY, glare);
-      for (const bx of [-6, -2, 2, 6]) {
-        put(cx + bx, eyeY, frame);
-        put(cx + bx, eyeY + 1, frame);
-      }
-      for (const dx of [-5, -4, -3, 3, 4, 5]) put(cx + dx, eyeY + 2, frame);
-    }
-    return;
-  }
-
-  if (pose === "sleep1" || pose === "sleep2") return;
-
-  if (acc === "bell") {
-    const start = side ? -5 : -5;
-    const end = side ? 6 : 5;
-    for (let dx = start; dx <= end; dx++) {
-      put(cx + dx, neckY, "#E11D48");
-      put(cx + dx, neckY + 1, "#9F1239");
-    }
-    const bx = side ? cx - 2 : cx;
-    for (const dy of [1, 2, 3]) {
-      for (const dx of [-1, 0, 1]) put(bx + dx, neckY + dy, "#FACC15");
-    }
-    put(bx - 1, neckY + 1, "#FEF08A");
-    put(bx, neckY + 3, "#CA8A04");
-    put(bx + 1, neckY + 3, "#CA8A04");
-    return;
-  }
-
-  if (acc === "bow") {
-    const red = "#E11D48";
-    const bright = "#FB7185";
-    const dark = "#881337";
-    const bx = side ? cx - 1 : cx;
-    for (const dx of [-4, -3, 3, 4]) {
-      put(bx + dx, neckY - 1, red);
-      put(bx + dx, neckY, bright);
-      put(bx + dx, neckY + 1, red);
-    }
-    for (const dx of [-2, 2]) {
-      put(bx + dx, neckY, red);
-      put(bx + dx, neckY + 1, red);
-    }
-    for (const dx of [-1, 0, 1]) {
-      put(bx + dx, neckY, dark);
-      put(bx + dx, neckY + 1, dark);
-    }
-    return;
-  }
-
-  if (acc === "scarf") {
-    const start = side ? -5 : -6;
-    const end = side ? 7 : 6;
-    for (let dx = start; dx <= end; dx++) {
-      const even = Math.abs(dx) % 2 === 0;
-      put(cx + dx, neckY - 1, even ? "#EF4444" : "#FEF2F2");
-      put(cx + dx, neckY, even ? "#EF4444" : "#FEF2F2");
-      put(cx + dx, neckY + 1, even ? "#B91C1C" : "#FCA5A5");
-    }
-    const tx = side ? cx + 4 : cx + 3;
-    for (let dy = 2; dy <= 5; dy++) {
-      const even = dy % 2 === 0;
-      put(tx, neckY + dy, even ? "#EF4444" : "#FEF2F2");
-      put(tx + 1, neckY + dy, even ? "#B91C1C" : "#FCA5A5");
-    }
-  }
+/** 貓先畫到自己的小畫布（整個程式只有一張，重複使用），再以實體像素為單位貼上，移動才會平滑 */
+function drawCat(ctx: CanvasRenderingContext2D, st: RoomRenderState) {
+  const s = catSheet();
+  if (!s) return;
+  const table = rgbaTable(st.coat), mat = st.grid.mat;
+  for (let i = 0; i < mat.length; i++) s.px[i] = table[mat[i]];
+  s.ctx.putImageData(s.img, 0, 0);
+  const k = ctx.getTransform().a || 1;
+  ctx.drawImage(s.canvas, Math.round((st.catX - ORIGIN_X / SCALE) * k) / k, st.groundY - ORIGIN_Y / SCALE, GRID_W / SCALE, GRID_H / SCALE);
 }
 
 function drawMiniHeart(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
@@ -683,53 +504,49 @@ export function renderCatRoom(ctx: CanvasRenderingContext2D, st: RoomRenderState
   ctx.fillRect(yx + 9, yy + 6, 5, 1);
   ctx.fillRect(yx + 13, yy + 5, 3, 1);
 
-  // 7. 像素陶瓷貓碗（左側，正面小魚標誌＋滿出來的鮭魚罐頭）
-  const bx = 10;
-  const by = FLOOR_Y + 17;
-  ctx.fillStyle = "#261C2C";
-  ctx.fillRect(bx - 1, by + 2, 22, 10);
-  ctx.fillStyle = "#38BDF8";
-  ctx.fillRect(bx, by + 3, 20, 8);
-  ctx.fillStyle = "#7DD3FC";
-  ctx.fillRect(bx + 1, by + 3, 18, 2);
-  ctx.fillStyle = "#0284C7";
-  ctx.fillRect(bx, by + 9, 20, 2);
-  // 白色小魚圖樣
-  ctx.fillStyle = "#E0F2FE";
-  ctx.fillRect(bx + 7, by + 6, 5, 2);
-  ctx.fillRect(bx + 12, by + 5, 2, 4);
-  if (st.bowlFilled) {
+  // 7. 碗裡的罐頭先畫，碗身在貓之後才畫：低頭吃時臉會埋進碗裡
+  const bx = BOWL_CX - 10;
+  const by = BOWL_RIM_Y;
+  if (st.bowlFilled && st.eaten === 0) {
     ctx.fillStyle = "#F97316";
-    ctx.fillRect(bx + 3, by, 14, 3);
+    ctx.fillRect(bx + 3, by - 2, 14, 3);
     ctx.fillStyle = "#FDBA74";
-    ctx.fillRect(bx + 5, by - 1, 10, 2);
+    ctx.fillRect(bx + 5, by - 3, 10, 2);
     ctx.fillStyle = "#FB7185";
-    ctx.fillRect(bx + 7, by, 6, 1);
-  } else {
-    ctx.fillStyle = "#1E293B";
-    ctx.fillRect(bx + 3, by + 2, 14, 1);
+    ctx.fillRect(bx + 7, by - 2, 6, 1);
   }
 
-  // 8. 貓咪落地柔和陰影（對齊 FLOOR_ROW）
-  const palette = getCoatPalette(st.coat);
-  const sprite = CAT_SPRITES[st.pose];
-  const flipX = !st.facingLeft;
-  const widePose =
-    st.pose.startsWith("walk") ||
-    st.pose.startsWith("sleep") ||
-    st.pose.startsWith("eat") ||
-    st.pose.startsWith("play");
-  const shadowW = widePose ? 38 : 26;
-  const shadowX = Math.round(st.catX + (SPRITE_W - shadowW) / 2);
-  const shadowY = Math.round(st.catY + FLOOR_ROW);
+  // 8. 貓咪落地柔和陰影；跳起來時縮小
+  const sw = st.shadowW * (1 - st.lift / 40);
+  const sx = Math.round(st.catX + st.shadowDx - sw / 2);
+  const sy = st.groundY - 1;
   ctx.fillStyle = st.dark ? "rgba(0,0,0,0.34)" : "rgba(70,45,30,0.18)";
-  ctx.fillRect(shadowX + 2, shadowY - 1, shadowW - 4, 1);
-  ctx.fillRect(shadowX, shadowY, shadowW, 2);
-  ctx.fillRect(shadowX + 2, shadowY + 2, shadowW - 4, 1);
+  ctx.fillRect(sx + 2, sy - 1, Math.round(sw) - 4, 1);
+  ctx.fillRect(sx, sy, Math.round(sw), 2);
+  ctx.fillRect(sx + 2, sy + 2, Math.round(sw) - 4, 1);
 
-  // 9. 繪製 52×38 像素貓咪與配件
-  drawSprite(ctx, sprite, palette, st.catX, st.catY, flipX);
-  drawAccessory(ctx, st.accessory, st.pose, st.catX, st.catY, flipX);
+  // 9. 貓咪與配件
+  drawCat(ctx, st);
+
+  // 像素陶瓷貓碗（左側，正面小魚標誌），擺在貓的前方；前緣露出的罐頭會越吃越少
+  if (st.bowlFilled) {
+    const w = Math.round(16 * (1 - st.eaten * 0.75) / 2) * 2;
+    ctx.fillStyle = "#F97316";
+    ctx.fillRect(bx + 10 - w / 2, by - 1, w, 1);
+    ctx.fillStyle = "#FDBA74";
+    ctx.fillRect(bx + 12 - w / 2, by - 2, w - 4, 1);
+  }
+  ctx.fillStyle = "#261C2C";
+  ctx.fillRect(bx - 1, by, 22, 10);
+  ctx.fillStyle = "#38BDF8";
+  ctx.fillRect(bx, by + 1, 20, 8);
+  ctx.fillStyle = "#7DD3FC";
+  ctx.fillRect(bx + 1, by + 1, 18, 2);
+  ctx.fillStyle = "#0284C7";
+  ctx.fillRect(bx, by + 7, 20, 2);
+  ctx.fillStyle = "#E0F2FE";
+  ctx.fillRect(bx + 7, by + 4, 5, 2);
+  ctx.fillRect(bx + 12, by + 3, 2, 4);
 
   // 10. 逗貓棒（逗貓模式開啟時跟隨滑鼠）
   if (st.teasing) {
